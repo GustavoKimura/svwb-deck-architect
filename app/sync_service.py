@@ -333,15 +333,10 @@ def _normalize_record(
 
     if card_id in all_specific_ids:
         spec_type = spec.get("specific_effect_type")
-        low_name = name.lower()
-        if spec_type == 4 or "faith" in low_name:
-            card_type = "Faith"
-        elif (
-            low_name.startswith("crest:")
-            or "crest" in low_name
-            or spec_type in (1, 2, 3)
-        ):
+        if spec_type == 1:
             card_type = "Crest"
+        elif spec_type == 4:
+            card_type = "Faith"
 
     if card_type != "Follower":
         atk = None
@@ -454,6 +449,104 @@ def _normalize_record(
         "is_include_rotation": is_include_rotation,
         "related_ids": merged_related,
     }
+
+
+def _synthesize_missing_specific_effects(
+    normalized_by_id: dict[str, dict[str, Any]],
+    cards_meta: dict[str, dict[str, list[str]]],
+    specific_info: dict[str, dict[str, Any]],
+    set_names: dict[int, str],
+) -> None:
+    parent_by_spec_id: dict[str, str] = {}
+    for parent_id, meta in cards_meta.items():
+        for sid in meta.get("specific", []):
+            if sid not in parent_by_spec_id and parent_id in normalized_by_id:
+                parent_by_spec_id[sid] = parent_id
+
+    for spec_id, spec in specific_info.items():
+        if spec_id in normalized_by_id:
+            continue
+
+        parent_id = parent_by_spec_id.get(spec_id)
+        if not parent_id and len(spec_id) >= 2 and spec_id.isdigit():
+            candidate_parent = spec_id[:-1] + "0"
+            if candidate_parent in normalized_by_id:
+                parent_id = candidate_parent
+
+        parent = normalized_by_id.get(parent_id) if parent_id else None
+        decoded = _decode_from_id(spec_id)
+        skill_text = strip_html(spec.get("skill_text", ""))
+        spec_type = spec.get("specific_effect_type")
+        base_name = parent["name"] if parent else f"Effect {spec_id}"
+
+        if spec_type == 1:
+            card_type = "Crest"
+            name = f"Crest: {base_name}"
+        elif spec_type == 4:
+            card_type = "Faith"
+            name = f"Faith: {base_name}"
+        else:
+            low_skill = skill_text.lower()
+            card_type = (
+                "Amulet"
+                if ("countdown" in low_skill or "engage" in low_skill)
+                else "Spell"
+            )
+            name = f"{base_name} ({card_type})"
+
+        card_set_id = (
+            parent["card_set_id"] if parent else int(decoded.get("card_set_id", 90000))
+        )
+        card_set_name = (
+            parent["card_set_name"]
+            if parent
+            else set_names.get(card_set_id, KNOWN_SET_NAMES.get(card_set_id, "Token"))
+        )
+        card_class = (
+            parent["card_class"] if parent else _parse_class(decoded.get("class_code"))
+        )
+        rarity = (
+            parent["rarity"] if parent else _parse_rarity(decoded.get("rarity_code"))
+        )
+
+        try:
+            cost = int(spec.get("cost", 0) or 0)
+        except (TypeError, ValueError):
+            cost = 0
+
+        meta_entry = cards_meta.get(spec_id, {})
+        related_ids = [
+            rid
+            for rid in dict.fromkeys(
+                [*meta_entry.get("related", []), *meta_entry.get("specific", [])]
+            )
+            if rid != spec_id
+        ]
+
+        normalized_by_id[spec_id] = {
+            "card_id": spec_id,
+            "name": name,
+            "card_class": card_class,
+            "card_set_id": card_set_id,
+            "card_set_name": card_set_name,
+            "card_type": card_type,
+            "rarity": rarity,
+            "cost": cost,
+            "atk": None,
+            "life": None,
+            "traits": [],
+            "keywords": extract_keywords(skill_text),
+            "skill_text": skill_text,
+            "evo_skill_text": "",
+            "flavor_text": "",
+            "image_hash": parent["image_hash"] if parent else "",
+            "evo_image_hash": "",
+            "image_url": parent["image_url"] if parent else "",
+            "evo_image_url": "",
+            "is_token": True,
+            "is_include_rotation": False,
+            "related_ids": related_ids,
+        }
 
 
 def _extract_page_payload(
@@ -868,6 +961,11 @@ async def sync_from_official(
             await asyncio.sleep(CONFIG.svwb_delay)
 
     raw_records = list(raw_records_by_id.values())
+    spec_type_counts: dict[str, int] = {}
+    for spec in all_specific_info.values():
+        key = str(spec.get("specific_effect_type"))
+        spec_type_counts[key] = spec_type_counts.get(key, 0) + 1
+
     playable_sample = next(
         (
             r
@@ -886,7 +984,8 @@ async def sync_from_official(
                 "official_count": official_count,
                 "pages_fetched": pages_fetched,
                 "raw_count": len(raw_records),
-                "specific_effect_count": len(all_specific_ids),
+                "specific_effect_info_count": len(all_specific_info),
+                "specific_effect_types": spec_type_counts,
                 "tribe_names": all_tribe_names,
                 "card_set_names": all_set_names,
                 "first_payload_keys": (
@@ -902,7 +1001,7 @@ async def sync_from_official(
         encoding="utf-8",
     )
 
-    normalized: list[dict[str, Any]] = []
+    normalized_by_id: dict[str, dict[str, Any]] = {}
     for rec in raw_records:
         item = _normalize_record(
             rec,
@@ -914,19 +1013,28 @@ async def sync_from_official(
             img_lang,
         )
         if item:
-            normalized.append(item)
+            normalized_by_id[item["card_id"]] = item
 
-    if not normalized:
+    _synthesize_missing_specific_effects(
+        normalized_by_id,
+        all_cards_meta,
+        all_specific_info,
+        all_set_names,
+    )
+
+    if not normalized_by_id:
         raise RuntimeError(
             "Official endpoint responded, but 0 cards matched parser schema. Inspect /api/cards/diagnostics."
         )
 
-    result = save_normalized_cards(normalized, all_set_names)
+    result = save_normalized_cards(list(normalized_by_id.values()), all_set_names)
     result["api_lang"] = api_lang
     result["image_lang"] = img_lang
     result["official_count"] = official_count
     result["pages_fetched"] = pages_fetched
     result["raw_records"] = len(raw_records)
+    result["synthesized_specific_effects"] = len(normalized_by_id) - len(raw_records)
+    result["specific_effect_types"] = spec_type_counts
     return result
 
 
@@ -939,7 +1047,7 @@ def import_cards_payload(payload: Any) -> dict[str, Any]:
     for meta in cards_meta.values():
         all_specific_ids.update(meta["specific"])
 
-    normalized: list[dict[str, Any]] = []
+    normalized_by_id: dict[str, dict[str, Any]] = {}
     for rec in records:
         item = _normalize_record(
             rec,
@@ -951,7 +1059,15 @@ def import_cards_payload(payload: Any) -> dict[str, Any]:
             img_lang,
         )
         if item:
-            normalized.append(item)
-    if not normalized:
+            normalized_by_id[item["card_id"]] = item
+
+    _synthesize_missing_specific_effects(
+        normalized_by_id,
+        cards_meta,
+        specific_info,
+        set_names,
+    )
+
+    if not normalized_by_id:
         raise ValueError("No valid card records found in JSON payload")
-    return save_normalized_cards(normalized, set_names)
+    return save_normalized_cards(list(normalized_by_id.values()), set_names)
