@@ -521,7 +521,7 @@ async function runSync() {
     badge.textContent = "Syncing...";
     toast("Syncing official SV:WB card database...");
     try {
-        const res = await api("/api/cards/sync", { method: "POST", body: JSON.stringify({ include_tokens: true }) });
+        const res = await api("/api/cards/sync", { method: "POST", body: JSON.stringify({ include_tokens: true, max_pages: 150 }) });
         badge.textContent = "Synced";
         badge.className = "badge ok";
         log.textContent = JSON.stringify(res, null, 2);
@@ -535,6 +535,79 @@ async function runSync() {
         badge.className = "badge err";
         log.textContent = err.message;
         toast(err.message, "error");
+    }
+}
+
+function hideBootOverlay() {
+    const overlay = document.getElementById("boot-overlay");
+    overlay.setAttribute("aria-busy", "false");
+    overlay.classList.add("fade-out");
+    document.body.classList.remove("is-syncing");
+    setTimeout(() => {
+        overlay.hidden = true;
+        overlay.classList.remove("fade-out");
+    }, 260);
+}
+
+async function loadWorkspaceData() {
+    await loadHealth();
+    await loadMeta();
+    await loadCards(1);
+    await refreshValidation();
+    await loadSettings();
+}
+
+async function runInitialBlockingSync() {
+    const overlay = document.getElementById("boot-overlay");
+    const statusEl = document.getElementById("boot-status");
+    const subEl = document.getElementById("boot-sub");
+    const timerEl = document.getElementById("boot-timer");
+    const spinnerWrap = document.getElementById("boot-spinner-wrap");
+    const progressEl = document.getElementById("boot-progress");
+    const errorActions = document.getElementById("boot-error-actions");
+    const syncLog = document.getElementById("sync-log");
+    const syncBadge = document.getElementById("sync-status-badge");
+
+    document.body.classList.add("is-syncing");
+    overlay.hidden = false;
+    overlay.classList.remove("fade-out");
+    overlay.setAttribute("aria-busy", "true");
+    spinnerWrap.hidden = false;
+    progressEl.hidden = false;
+    errorActions.hidden = true;
+    statusEl.textContent = "Syncing latest official card data...";
+    subEl.textContent = "Fetching cards, Rotation flags, tokens, Crests, Faiths, and banners from shadowverse-wb.com";
+    timerEl.textContent = "Elapsed: 0s";
+
+    const startedAt = Date.now();
+    const intervalId = setInterval(() => {
+        const secs = Math.floor((Date.now() - startedAt) / 1000);
+        timerEl.textContent = `Elapsed: ${secs}s`;
+    }, 1000);
+
+    try {
+        const res = await api("/api/cards/sync", {
+            method: "POST",
+            body: JSON.stringify({ include_tokens: true, max_pages: 150 }),
+        });
+        syncBadge.textContent = "Synced";
+        syncBadge.className = "badge ok";
+        syncLog.textContent = JSON.stringify(res, null, 2);
+        statusEl.textContent = "Loading workspace...";
+        subEl.textContent = `Synced ${res.saved_total} entries (${res.playable} playable, ${res.crests_and_faiths} Crests/Faiths).`;
+        await loadWorkspaceData();
+        hideBootOverlay();
+    } catch (err) {
+        syncBadge.textContent = "Error";
+        syncBadge.className = "badge err";
+        syncLog.textContent = err.message;
+        spinnerWrap.hidden = true;
+        progressEl.hidden = true;
+        statusEl.textContent = "Automatic sync failed";
+        subEl.textContent = err.message;
+        errorActions.hidden = false;
+    } finally {
+        clearInterval(intervalId);
     }
 }
 
@@ -627,12 +700,27 @@ async function loadSettings() {
 }
 
 function bindEvents() {
+    document.getElementById("btn-boot-retry").addEventListener("click", () => {
+        runInitialBlockingSync();
+    });
+
+    document.getElementById("btn-boot-continue").addEventListener("click", async () => {
+        try {
+            await loadWorkspaceData();
+            hideBootOverlay();
+            toast("Loaded cached local database.", "info");
+        } catch (err) {
+            toast(`Failed to load cached data: ${err.message}`, "error");
+        }
+    });
+
     document.getElementById("nav-tabs").addEventListener("click", (e) => {
         const btn = e.target.closest(".nav-tab");
         if (btn) switchTab(btn.dataset.tab);
     });
 
     document.addEventListener("keydown", (e) => {
+        if (document.body.classList.contains("is-syncing")) return;
         if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
             e.preventDefault();
             document.getElementById("filter-q").focus();
@@ -930,11 +1018,7 @@ function bindEvents() {
 async function init() {
     bindEvents();
     renderOtkGroups();
-    await loadHealth();
-    await loadMeta();
-    await loadCards(1);
-    await refreshValidation();
-    await loadSettings();
+    await runInitialBlockingSync();
 }
 
 init().catch((err) => toast(`Init error: ${err.message}`, "error"));

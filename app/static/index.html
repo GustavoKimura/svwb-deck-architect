@@ -15,7 +15,38 @@
     <link rel="stylesheet" href="/static/styles.css" />
 </head>
 
-<body>
+<body class="is-syncing">
+    <div id="boot-overlay" class="boot-overlay" role="dialog" aria-modal="true" aria-busy="true">
+        <div class="boot-card glass-card">
+            <div class="boot-header">
+                <div class="brand-mark">A</div>
+                <div>
+                    <div class="boot-title">SVWB Deck Architect</div>
+                    <div class="boot-sub-brand">Automatic Official Sync</div>
+                </div>
+            </div>
+
+            <div class="boot-spinner-wrap" id="boot-spinner-wrap">
+                <div class="boot-spinner"></div>
+            </div>
+
+            <div class="boot-status" id="boot-status">Syncing latest official card data...</div>
+            <div class="boot-sub" id="boot-sub">Fetching cards, Rotation flags, tokens, Crests, Faiths, and banners from
+                shadowverse-wb.com</div>
+
+            <div class="boot-progress" id="boot-progress">
+                <div class="boot-progress-bar"></div>
+            </div>
+
+            <div class="boot-timer mono" id="boot-timer">Elapsed: 0s</div>
+
+            <div class="boot-actions" id="boot-error-actions" hidden>
+                <button class="btn btn-primary" id="btn-boot-retry">Retry Sync</button>
+                <button class="btn btn-ghost" id="btn-boot-continue">Continue with Cached Data</button>
+            </div>
+        </div>
+    </div>
+
     <div class="ambient-glow glow-a"></div>
     <div class="ambient-glow glow-b"></div>
 
@@ -338,8 +369,8 @@
                             <h2>Official Card Sync</h2>
                             <span class="badge" id="sync-status-badge">Ready</span>
                         </div>
-                        <p class="muted">Fetches public card metadata directly from shadowverse-wb.com (Lang: eng).
-                            Never hooks game memory, local client files, or live match traffic.</p>
+                        <p class="muted">Fetches public card metadata directly from shadowverse-wb.com (Lang: en). Never
+                            hooks game memory, local client files, or live match traffic.</p>
                         <div class="row-actions">
                             <button class="btn btn-primary" id="btn-sync-full">Sync Official Database</button>
                             <button class="btn btn-ghost" id="btn-view-diagnostics">Inspect Raw Schema</button>
