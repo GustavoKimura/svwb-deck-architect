@@ -599,9 +599,75 @@ def validate_deck_endpoint(body: DeckValidateRequest) -> dict[str, Any]:
     )
 
 
+def _extract_json_deck_text(raw: str) -> str | None:
+    fence = re.search(
+        r"```(?:json)?\s*(\{.*\})\s*```", raw, flags=re.DOTALL | re.IGNORECASE
+    )
+    if fence:
+        return fence.group(1)
+    if raw.startswith("{") or ('"cards"' in raw and "{" in raw and "}" in raw):
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start >= 0 and end > start:
+            return raw[start : end + 1]
+    return None
+
+
 @app.post("/api/decks/import-text")
 def import_deck_text(body: DeckImportTextRequest) -> dict[str, Any]:
     cards_map = _load_cards_map()
+    raw = body.text.strip()
+    json_candidate = _extract_json_deck_text(raw)
+
+    if json_candidate is not None:
+        try:
+            data = json.loads(json_candidate)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON: {exc}") from exc
+        if not isinstance(data, dict) or not isinstance(data.get("cards"), list):
+            raise HTTPException(
+                status_code=400,
+                detail="JSON must be an object containing a 'cards' list",
+            )
+
+        matched_json: list[dict[str, Any]] = []
+        for entry in data["cards"]:
+            if not isinstance(entry, dict):
+                continue
+            cid = str(entry.get("card_id", "")).strip()
+            if not cid:
+                continue
+            try:
+                count = int(entry.get("count", 0))
+            except (TypeError, ValueError):
+                count = 0
+            matched_json.append({"card_id": cid, "count": count})
+
+        val = validate_deck(matched_json, cards_map, body.leader_class, body.format)
+        otk_raw = data.get("otk_line", [])
+        summary = str(data.get("summary", "")).strip()
+        mulligan = str(data.get("mulligan_guide", "")).strip()
+        notes = f"{summary}\n\nMULLIGAN: {mulligan}".strip() if mulligan else summary
+        return {
+            "mode": "json",
+            "deck_name": str(
+                data.get("deck_name") or f"{body.leader_class} AI Deck"
+            ).strip(),
+            "archetype": str(data.get("archetype", "")).strip(),
+            "summary": summary,
+            "mulligan_guide": mulligan,
+            "notes": notes,
+            "otk_line": otk_raw,
+            "substitutions": (
+                data.get("substitutions", [])
+                if isinstance(data.get("substitutions"), list)
+                else []
+            ),
+            "cards": matched_json,
+            "unresolved": [],
+            "validation": val,
+        }
+
     by_name: dict[str, dict[str, Any]] = {}
     for card in cards_map.values():
         if card["is_token"]:
@@ -619,7 +685,7 @@ def import_deck_text(body: DeckImportTextRequest) -> dict[str, Any]:
 
     matched: list[dict[str, Any]] = []
     unresolved: list[str] = []
-    for raw_line in body.text.splitlines():
+    for raw_line in raw.splitlines():
         line = raw_line.strip()
         if not line:
             continue
@@ -635,7 +701,12 @@ def import_deck_text(body: DeckImportTextRequest) -> dict[str, Any]:
         matched.append({"card_id": card["card_id"], "count": count})
 
     val = validate_deck(matched, cards_map, body.leader_class, body.format)
-    return {"cards": matched, "unresolved": unresolved, "validation": val}
+    return {
+        "mode": "text",
+        "cards": matched,
+        "unresolved": unresolved,
+        "validation": val,
+    }
 
 
 @app.post("/api/otk/probability")

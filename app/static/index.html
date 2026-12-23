@@ -178,10 +178,10 @@
                         <div class="divider"></div>
 
                         <div class="section-head">
-                            <h3>Import / Export Text</h3>
+                            <h3>Import / Export Text or JSON</h3>
                         </div>
                         <textarea id="deck-import-text" class="textarea mono" rows="5"
-                            placeholder="3x Example Spell&#10;3 Example Follower"></textarea>
+                            placeholder="3x Example Spell&#10;OR paste external AI JSON response..."></textarea>
                         <div class="row-actions">
                             <button class="btn btn-ghost btn-sm" id="btn-import-text">Import into Active Deck</button>
                             <button class="btn btn-ghost btn-sm" id="btn-export-text">Copy Active Deck Text</button>
@@ -334,11 +334,11 @@
                         <label class="field">
                             <span>Strategy Prompt</span>
                             <textarea id="ai-goal" class="textarea"
-                                rows="5">Build a consistent Runecraft OTK mixing Winterfest Wonders cards with the current Rotation pool. Verify exact 20+ damage lethal math including Super-Evolution (+3/+3 and 1 knockback damage) and Bonus PP rules.</textarea>
+                                rows="4">Build the strongest, most consistent Runecraft OTK mixing Winterfest Wonders cards with the current Rotation pool. There is no vial limit — verify exact 20+ damage lethal math including Super-Evolution (+3/+3 and 1 knockback damage), Bonus PP rules, board space, and exact token/Crest texts.</textarea>
                         </label>
 
                         <label class="toggle-inline">
-                            <input type="checkbox" id="ai-prioritize-owned" checked />
+                            <input type="checkbox" id="ai-prioritize-owned" />
                             <span>Prioritize owned copies from my Collection Vault</span>
                         </label>
 
@@ -346,6 +346,16 @@
                             <button class="btn btn-primary grow" id="btn-ai-generate">Run Architect</button>
                             <button class="btn btn-ghost" id="btn-ai-prompt-pack">Copy Prompt Pack</button>
                         </div>
+
+                        <div class="divider"></div>
+
+                        <label class="field">
+                            <span>Paste External AI JSON</span>
+                            <textarea id="ai-import-json" name="ai_import_json" class="textarea mono" rows="4"
+                                placeholder='{"deck_name":"...","cards":[{"card_id":"...","count":3}]}'></textarea>
+                        </label>
+                        <button class="btn btn-primary full-width" id="btn-ai-import-json">Validate &amp; Preview
+                            JSON</button>
                     </div>
 
                     <div class="glass-card panel-block">
@@ -355,8 +365,8 @@
                                 Builder</button>
                         </div>
                         <div id="ai-output" class="ai-output empty-state">
-                            Select a provider and run the Architect, or generate a copy-ready Prompt Pack containing
-                            exact SV:WB rules, your Rotation pool, and your owned collection.
+                            Select a provider and run the Architect, generate a copy-ready Prompt Pack, or paste an
+                            external chatbot JSON response to validate and load straight into the builder.
                         </div>
                     </div>
                 </div>

@@ -611,6 +611,76 @@ async function runInitialBlockingSync() {
     }
 }
 
+function renderBlueprintPreview(out, sourceLabel, proposal, validation) {
+    const lineHtml = Array.isArray(proposal.otk_line)
+        ? `<ol>${proposal.otk_line.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>`
+        : `<p style="white-space:pre-line">${esc(proposal.otk_line || "")}</p>`;
+    const subsHtml =
+        Array.isArray(proposal.substitutions) && proposal.substitutions.length
+            ? `<div><strong>Substitutions</strong><ul>${proposal.substitutions
+                .map((s) => `<li><span class="mono">${esc(s.missing_card_id)}</span> &rarr; <span class="mono">${esc(s.replace_with_card_id)}</span>: ${esc(s.reason)}</li>`)
+                .join("")}</ul></div>`
+            : "";
+    const errorsHtml = validation.valid
+        ? `<span class="badge ok">40/40 Validated &middot; ${validation.missing_vials.toLocaleString()} vials missing (${validation.total_craft_vials.toLocaleString()} total)</span>`
+        : `<div class="validation-box invalid"><ul>${validation.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>`;
+
+    out.innerHTML = `
+    <div>
+      <h3 style="margin:0;">${esc(proposal.deck_name)}</h3>
+      <div class="muted" style="font-size:12px;">${esc(sourceLabel)}</div>
+    </div>
+    ${errorsHtml}
+    ${proposal.summary ? `<p>${esc(proposal.summary)}</p>` : ""}
+    <div><strong>OTK Lethal Line</strong>${lineHtml}</div>
+    ${proposal.mulligan_guide ? `<div><strong>Mulligan Guide</strong><p class="muted">${esc(proposal.mulligan_guide)}</p></div>` : ""}
+    ${subsHtml}
+    <div><strong>Decklist (${validation.total_cards})</strong>
+      <pre class="code-box mono">${esc(validation.entries.map((e) => `${e.count}x ${e.card.name} [${e.card.cost} PP] (own ${e.owned})`).join("\n"))}</pre>
+    </div>
+  `;
+}
+
+async function importExternalAiJson() {
+    const out = document.getElementById("ai-output");
+    const loadBtn = document.getElementById("btn-load-ai-deck");
+    const raw = document.getElementById("ai-import-json").value.trim();
+    const leaderClass = document.getElementById("ai-class").value;
+    const fmt = document.getElementById("ai-format").value;
+    if (!raw) {
+        toast("Paste the chatbot JSON response first.", "error");
+        return;
+    }
+
+    out.classList.remove("empty-state");
+    try {
+        const res = await api("/api/decks/import-text", {
+            method: "POST",
+            body: JSON.stringify({ text: raw, leader_class: leaderClass, format: fmt }),
+        });
+        const proposal = {
+            deck_name: res.deck_name || `${leaderClass} Imported Deck`,
+            archetype: res.archetype || "",
+            summary: res.summary || "",
+            mulligan_guide: res.mulligan_guide || "",
+            notes: res.notes || "",
+            otk_line: res.otk_line || [],
+            substitutions: res.substitutions || [],
+            cards: res.cards || [],
+            leader_class: leaderClass,
+            format: fmt,
+        };
+        state.lastAiProposal = proposal;
+        loadBtn.disabled = false;
+        renderBlueprintPreview(out, "External AI JSON Import", proposal, res.validation);
+        if (res.validation.valid) toast("JSON validated! Click Load into Builder.", "success");
+        else toast("JSON loaded with validation errors.", "error");
+    } catch (err) {
+        out.innerHTML = `<div class="validation-box invalid">${esc(err.message)}</div>`;
+        toast(err.message, "error");
+    }
+}
+
 async function runAiArchitect(forcePromptOnly = false) {
     const out = document.getElementById("ai-output");
     const loadBtn = document.getElementById("btn-load-ai-deck");
@@ -652,28 +722,7 @@ async function runAiArchitect(forcePromptOnly = false) {
 
         state.lastAiProposal = { ...res.proposal, leader_class: payload.leader_class, format: payload.format };
         loadBtn.disabled = false;
-        const p = res.proposal;
-        const v = res.validation;
-        const lineHtml = Array.isArray(p.otk_line)
-            ? `<ol>${p.otk_line.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>`
-            : `<p>${esc(p.otk_line)}</p>`;
-        const errorsHtml = v.valid
-            ? `<span class="badge ok">40/40 Validated &middot; ${v.missing_vials.toLocaleString()} vials missing</span>`
-            : `<div class="validation-box invalid"><ul>${v.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>`;
-
-        out.innerHTML = `
-      <div>
-        <h3 style="margin:0;">${esc(p.deck_name)}</h3>
-        <div class="muted" style="font-size:12px;">${esc(res.provider)} / ${esc(res.model)}</div>
-      </div>
-      ${errorsHtml}
-      <p>${esc(p.summary)}</p>
-      <div><strong>OTK Lethal Line</strong>${lineHtml}</div>
-      <div><strong>Mulligan Guide</strong><p class="muted">${esc(p.mulligan_guide)}</p></div>
-      <div><strong>Decklist (${v.total_cards})</strong>
-        <pre class="code-box mono">${esc(v.entries.map((e) => `${e.count}x ${e.card.name} [${e.card.cost} PP] (own ${e.owned})`).join("\n"))}</pre>
-      </div>
-    `;
+        renderBlueprintPreview(out, `${res.provider} / ${res.model}`, res.proposal, res.validation);
         toast("AI blueprint generated and validated.", "success");
     } catch (err) {
         out.innerHTML = `<div class="validation-box invalid">${esc(err.message)}</div>`;
@@ -873,11 +922,25 @@ function bindEvents() {
                     format: state.activeDeck.format,
                 }),
             });
-            state.activeDeck.cards = res.cards;
+            if (res.mode === "json") {
+                state.activeDeck = {
+                    id: null,
+                    name: res.deck_name || state.activeDeck.name,
+                    leader_class: state.activeDeck.leader_class,
+                    format: state.activeDeck.format,
+                    archetype: res.archetype || "",
+                    notes: res.notes || "",
+                    otk_line: Array.isArray(res.otk_line) ? res.otk_line.join("\n\n") : String(res.otk_line || ""),
+                    cards: res.cards || [],
+                };
+            } else {
+                state.activeDeck.cards = res.cards;
+            }
             renderCatalog();
             await refreshValidation();
-            if (res.unresolved.length) toast(`Imported with unresolved: ${res.unresolved.join(", ")}`, "error");
-            else toast("Deck text imported.", "success");
+            if (res.unresolved?.length) toast(`Imported with unresolved: ${res.unresolved.join(", ")}`, "error");
+            else if (res.validation?.valid) toast("Deck imported and validated.", "success");
+            else toast("Imported with validation issues.", "error");
         } catch (err) {
             toast(err.message, "error");
         }
@@ -922,6 +985,7 @@ function bindEvents() {
 
     document.getElementById("btn-ai-generate").addEventListener("click", () => runAiArchitect(false));
     document.getElementById("btn-ai-prompt-pack").addEventListener("click", () => runAiArchitect(true));
+    document.getElementById("btn-ai-import-json").addEventListener("click", () => importExternalAiJson());
 
     document.getElementById("btn-load-ai-deck").addEventListener("click", async () => {
         if (!state.lastAiProposal) return;
@@ -932,8 +996,8 @@ function bindEvents() {
             leader_class: p.leader_class,
             format: p.format,
             archetype: p.archetype || "",
-            notes: p.summary || "",
-            otk_line: Array.isArray(p.otk_line) ? p.otk_line.join("\n") : String(p.otk_line || ""),
+            notes: p.notes || p.summary || "",
+            otk_line: Array.isArray(p.otk_line) ? p.otk_line.join("\n\n") : String(p.otk_line || ""),
             cards: p.cards || [],
         };
         switchTab("builder");
