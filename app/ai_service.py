@@ -37,8 +37,35 @@ def resolve_ai_config() -> dict[str, str]:
     }
 
 
+def _format_card_line(
+    c: dict[str, Any], include_owned: bool, prioritize_owned: bool
+) -> str:
+    stats = (
+        f"{c['atk']}/{c['life']}" if c["card_type"] == "Follower" else c["card_type"]
+    )
+    traits = ",".join(c["traits"]) if c["traits"] else "-"
+    skill = " | ".join(line for line in c["skill_text"].splitlines() if line)
+    evo = " | ".join(line for line in c["evo_skill_text"].splitlines() if line)
+    evo_part = f" || EVO: {evo}" if evo else ""
+    rel_part = f" || Refs:{','.join(c['related_ids'])}" if c.get("related_ids") else ""
+    if include_owned:
+        owned_tag = f"owned:{c.get('owned', 0)}"
+        if prioritize_owned and c.get("owned", 0) == 0:
+            owned_tag = "owned:0(craft)"
+        set_tag = (
+            f"S{c['card_set_id'] - 10000}" if c["card_set_id"] != 10000 else "BASIC"
+        )
+        return (
+            f"[{c['card_id']}] {c['name']} | {c['card_class']} | {set_tag} | {c['rarity']} | "
+            f"PP:{c['cost']} | {stats} | {owned_tag} | Traits:{traits} | {skill}{evo_part}{rel_part}"
+        )
+    return (
+        f"[{c['card_id']}] {c['name']} | {c['card_class']} | {c['card_type']} | "
+        f"PP:{c['cost']} | {stats} | Traits:{traits} | {skill}{evo_part}"
+    )
+
+
 def compact_pool_for_prompt(cards: list[dict[str, Any]], prioritize_owned: bool) -> str:
-    lines: list[str] = []
     sorted_cards = sorted(
         cards,
         key=lambda c: (
@@ -48,27 +75,14 @@ def compact_pool_for_prompt(cards: list[dict[str, Any]], prioritize_owned: bool)
             c["name"],
         ),
     )
-    for c in sorted_cards:
-        stats = (
-            f"{c['atk']}/{c['life']}"
-            if c["card_type"] == "Follower"
-            else c["card_type"]
-        )
-        owned_tag = f"owned:{c.get('owned', 0)}"
-        traits = ",".join(c["traits"]) if c["traits"] else "-"
-        skill = " | ".join(line for line in c["skill_text"].splitlines() if line)
-        evo = " | ".join(line for line in c["evo_skill_text"].splitlines() if line)
-        evo_part = f" || EVO: {evo}" if evo else ""
-        set_tag = (
-            f"S{c['card_set_id'] - 10000}" if c["card_set_id"] != 10000 else "BASIC"
-        )
-        if prioritize_owned and c.get("owned", 0) == 0:
-            owned_tag = "owned:0(craft)"
-        lines.append(
-            f"[{c['card_id']}] {c['name']} | {c['card_class']} | {set_tag} | {c['rarity']} | "
-            f"PP:{c['cost']} | {stats} | {owned_tag} | Traits:{traits} | {skill}{evo_part}"
-        )
-    return "\n".join(lines)
+    return "\n".join(_format_card_line(c, True, prioritize_owned) for c in sorted_cards)
+
+
+def compact_related_for_prompt(related_cards: list[dict[str, Any]]) -> str:
+    sorted_rel = sorted(
+        related_cards, key=lambda c: (c["card_type"], c["cost"], c["name"])
+    )
+    return "\n".join(_format_card_line(c, False, False) for c in sorted_rel)
 
 
 def build_prompt_pack(
@@ -78,6 +92,7 @@ def build_prompt_pack(
     archetype: str,
     prioritize_owned: bool,
     cards: list[dict[str, Any]],
+    related_cards: list[dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     system_prompt = "\n".join(
         [
@@ -85,27 +100,36 @@ def build_prompt_pack(
             SVWB_RULES_PROMPT,
             "STRICT OUTPUT RULES:",
             "1. Return ONLY a single valid JSON object matching the schema below. No markdown fences.",
-            "2. Use ONLY card_id values provided in the CARD POOL.",
-            "3. Total count MUST equal EXACTLY 40. Max 3 copies per card name.",
-            "4. Verify OTK lethal math step by step with exact PP, EP/SEP turns, Bonus PP distinction (never grants max PP), and follower board space (max 5).",
+            "2. Use ONLY card_id values from CARD POOL. NEVER put tokens, Crests, or Faiths from REFERENCED TOKENS/CRESTS/FAITHS into the decklist.",
+            "3. Total count MUST equal EXACTLY 40. Max 3 copies per card name (reprints share the limit).",
+            "4. Verify OTK lethal math step by step with exact PP, EP/SEP turns, Bonus PP distinction (never grants max PP), follower board space (max 5), and exact token/Crest/Faith effects.",
             "5. Output all text in English.",
             'SCHEMA: {"deck_name":"string","archetype":"string","summary":"string","otk_line":["step 1","step 2"],"mulligan_guide":"string","substitutions":[{"missing_card_id":"string","replace_with_card_id":"string","reason":"string"}],"cards":[{"card_id":"string","count":3}]}',
         ]
     )
 
     pool_text = compact_pool_for_prompt(cards, prioritize_owned)
-    user_prompt = "\n".join(
-        [
-            f"CLASS: {leader_class}",
-            f"FORMAT: {fmt}",
-            f"ARCHETYPE: {archetype}",
-            f"PRIORITIZE OWNED COPIES: {'YES' if prioritize_owned else 'NO'}",
-            f"USER GOAL: {goal}",
-            "",
-            f"CARD POOL ({len(cards)} legal non-token cards):",
-            pool_text,
-        ]
-    )
+    sections = [
+        f"CLASS: {leader_class}",
+        f"FORMAT: {fmt}",
+        f"ARCHETYPE: {archetype}",
+        f"PRIORITIZE OWNED COPIES: {'YES' if prioritize_owned else 'NO'}",
+        f"USER GOAL: {goal}",
+        "",
+        f"CARD POOL ({len(cards)} legal non-token cards):",
+        pool_text,
+    ]
+
+    if related_cards:
+        sections.extend(
+            [
+                "",
+                f"REFERENCED TOKENS, CRESTS & FAITHS ({len(related_cards)} non-deckable reference entries):",
+                compact_related_for_prompt(related_cards),
+            ]
+        )
+
+    user_prompt = "\n".join(sections)
 
     return {
         "system_prompt": system_prompt,
@@ -230,6 +254,7 @@ async def generate_deck_with_ai(
     prioritize_owned: bool,
     pool_cards: list[dict[str, Any]],
     all_cards_by_id: dict[str, dict[str, Any]],
+    related_cards: list[dict[str, Any]] | None = None,
     provider_override: str | None = None,
     model_override: str | None = None,
 ) -> dict[str, Any]:
@@ -239,7 +264,7 @@ async def generate_deck_with_ai(
     base_url = cfg["base_url"]
 
     pack = build_prompt_pack(
-        goal, leader_class, fmt, archetype, prioritize_owned, pool_cards
+        goal, leader_class, fmt, archetype, prioritize_owned, pool_cards, related_cards
     )
     if provider == "prompt":
         return {

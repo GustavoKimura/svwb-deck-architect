@@ -14,7 +14,6 @@ from app.database import (
     deserialize_card,
     get_all_settings,
     get_conn,
-    get_setting,
     init_db,
     set_setting,
     utc_now,
@@ -49,7 +48,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 class SyncRequest(BaseModel):
     include_tokens: bool = True
-    max_pages: int = Field(default=120, ge=1, le=250)
+    max_pages: int = Field(default=150, ge=1, le=250)
 
 
 class CollectionUpdate(BaseModel):
@@ -133,9 +132,13 @@ def _load_cards_map() -> dict[str, dict[str, Any]]:
         return {r["card_id"]: deserialize_card(r, int(r["owned_count"])) for r in rows}
 
 
-def _get_pool_for_ai(leader_class: str, fmt: str) -> list[dict[str, Any]]:
-    cards_map = _load_cards_map()
-    result = []
+def _get_pool_and_related_for_ai(
+    leader_class: str,
+    fmt: str,
+    cards_map: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    pool: list[dict[str, Any]] = []
+    pool_ids: set[str] = set()
     for c in cards_map.values():
         if c["is_token"]:
             continue
@@ -143,8 +146,27 @@ def _get_pool_for_ai(leader_class: str, fmt: str) -> list[dict[str, Any]]:
             continue
         if fmt.lower() == "rotation" and not c["is_rotation"]:
             continue
-        result.append(c)
-    return result
+        pool.append(c)
+        pool_ids.add(c["card_id"])
+
+    related_map: dict[str, dict[str, Any]] = {}
+    queue = [rid for c in pool for rid in c.get("related_ids", [])]
+    visited: set[str] = set()
+    while queue:
+        rid = queue.pop(0)
+        if rid in visited:
+            continue
+        visited.add(rid)
+        target = cards_map.get(rid)
+        if not target:
+            continue
+        if rid not in pool_ids:
+            related_map[rid] = target
+            for nested in target.get("related_ids", []):
+                if nested not in visited:
+                    queue.append(nested)
+
+    return pool, list(related_map.values())
 
 
 @app.get("/")
@@ -606,7 +628,10 @@ def otk_probability(body: OtkRequest) -> dict[str, Any]:
 
 @app.post("/api/ai/prompt-pack")
 def ai_prompt_pack(body: AiRequest) -> dict[str, Any]:
-    pool = _get_pool_for_ai(body.leader_class, body.format)
+    cards_map = _load_cards_map()
+    pool, related = _get_pool_and_related_for_ai(
+        body.leader_class, body.format, cards_map
+    )
     if not pool:
         raise HTTPException(
             status_code=400,
@@ -619,14 +644,17 @@ def ai_prompt_pack(body: AiRequest) -> dict[str, Any]:
         body.archetype,
         body.prioritize_owned,
         pool,
+        related,
     )
-    return {"pool_size": len(pool), "prompt_pack": pack}
+    return {"pool_size": len(pool), "related_size": len(related), "prompt_pack": pack}
 
 
 @app.post("/api/ai/generate")
 async def ai_generate(body: AiRequest) -> dict[str, Any]:
     cards_map = _load_cards_map()
-    pool = _get_pool_for_ai(body.leader_class, body.format)
+    pool, related = _get_pool_and_related_for_ai(
+        body.leader_class, body.format, cards_map
+    )
     if not pool:
         raise HTTPException(
             status_code=400,
@@ -641,6 +669,7 @@ async def ai_generate(body: AiRequest) -> dict[str, Any]:
             prioritize_owned=body.prioritize_owned,
             pool_cards=pool,
             all_cards_by_id=cards_map,
+            related_cards=related,
             provider_override=body.provider,
             model_override=body.model,
         )

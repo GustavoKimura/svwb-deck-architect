@@ -477,7 +477,12 @@ async function openCardModal(cardId) {
         ? `<div><strong>Evolve / Super-Evolve Text</strong><p class="muted" style="white-space:pre-line">${esc(c.evo_skill_text)}</p></div>`
         : "";
     const relBlock = res.related.length
-        ? `<div><strong>Related Tokens</strong><div class="chip-group" style="margin-top:6px;">${res.related.map((r) => `<span class="badge">${esc(r.name)} (${r.cost} PP)</span>`).join("")}</div></div>`
+        ? `<div><strong>Related Tokens, Crests &amp; Faiths</strong><div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">${res.related
+            .map((r) => {
+                const stats = r.card_type === "Follower" ? ` &middot; ${r.atk ?? 0}/${r.life ?? 0}` : "";
+                return `<div class="validation-box" style="margin:0;background:rgba(255,255,255,0.04);border-color:var(--border);"><strong>${esc(r.name)}</strong> <span class="muted">(${esc(r.card_type)} &middot; ${r.cost} PP${stats})</span><div style="white-space:pre-line;margin-top:4px;font-size:12px;">${esc(r.skill_text || "No ability text.")}</div></div>`;
+            })
+            .join("")}</div></div>`
         : "";
 
     document.getElementById("modal-body").innerHTML = `
@@ -552,7 +557,7 @@ async function runAiArchitect(forcePromptOnly = false) {
             const res = await api("/api/ai/prompt-pack", { method: "POST", body: JSON.stringify(payload) });
             await navigator.clipboard.writeText(res.prompt_pack.combined).catch(() => { });
             out.innerHTML = `
-        <div class="badge ok">Prompt Pack ready (${res.pool_size} legal cards) — copied if clipboard allowed</div>
+        <div class="badge ok">Prompt Pack ready (${res.pool_size} legal cards + ${res.related_size} related tokens/crests)</div>
         <pre class="code-box mono">${esc(res.prompt_pack.combined)}</pre>
       `;
             loadBtn.disabled = true;

@@ -136,7 +136,7 @@ def strip_html(raw: Any) -> str:
     if raw is None:
         return ""
     text = str(raw)
-    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<(?:br|hr)\s*/?>", "\n", text, flags=re.IGNORECASE)
     text = re.sub(r"</?(?:p|div|li)[^>]*>", "\n", text, flags=re.IGNORECASE)
     text = re.sub(r"<[^>]+>", "", text)
     text = html.unescape(text)
@@ -206,20 +206,27 @@ def _parse_type(
     return "Spell"
 
 
-def _parse_traits(raw_val: Any) -> list[str]:
+def _parse_traits(raw_val: Any, tribe_names: dict[str, str]) -> list[str]:
     if not raw_val:
         return []
+    result: list[str] = []
     if isinstance(raw_val, list):
-        result: list[str] = []
         for x in raw_val:
-            if isinstance(x, int) and x == 0:
+            key = str(x).strip()
+            if not key or key in ("-", "0"):
                 continue
-            s = str(x).strip()
-            if s and s not in ("-", "0"):
-                result.append(s)
-        return result
+            mapped = tribe_names.get(key, "").strip()
+            if mapped and mapped != "-":
+                result.append(mapped)
+            elif not key.isdigit():
+                result.append(key)
+        return list(dict.fromkeys(result))
     parts = re.split(r"[,/•|]+", str(raw_val))
-    return [p.strip() for p in parts if p.strip() and p.strip() not in ("-", "0")]
+    for p in parts:
+        token = p.strip()
+        if token and token not in ("-", "0"):
+            result.append(tribe_names.get(token, token))
+    return list(dict.fromkeys(r for r in result if r and r != "-"))
 
 
 def _build_image_url(img_hash: str, img_lang: str) -> str:
@@ -240,7 +247,13 @@ def _extract_evo_dict(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _normalize_record(
-    record: dict[str, Any], set_names: dict[int, str], img_lang: str
+    record: dict[str, Any],
+    set_names: dict[int, str],
+    tribe_names: dict[str, str],
+    cards_meta: dict[str, dict[str, list[str]]],
+    specific_info: dict[str, dict[str, Any]],
+    all_specific_ids: set[str],
+    img_lang: str,
 ) -> dict[str, Any] | None:
     common = record.get("common") if isinstance(record.get("common"), dict) else record
     evo = _extract_evo_dict(record)
@@ -252,6 +265,7 @@ def _normalize_record(
         return None
     card_id = str(card_id_raw).strip()
     decoded = _decode_from_id(card_id)
+    spec = specific_info.get(card_id, {})
 
     name = strip_html(_pick(common, "name", "card_name", default="")).strip()
     if not name:
@@ -298,7 +312,7 @@ def _normalize_record(
         else None
     )
 
-    cost_raw = _pick(common, "cost", "pp", default=0)
+    cost_raw = _pick(common, "cost", "pp", default=spec.get("cost", 0))
     try:
         cost = int(cost_raw)
     except (TypeError, ValueError):
@@ -317,20 +331,27 @@ def _normalize_record(
         decoded.get("type_digit"),
     )
 
+    if card_id in all_specific_ids:
+        spec_type = spec.get("specific_effect_type")
+        low_name = name.lower()
+        if spec_type == 4 or "faith" in low_name:
+            card_type = "Faith"
+        elif (
+            low_name.startswith("crest:")
+            or "crest" in low_name
+            or spec_type in (1, 2, 3)
+        ):
+            card_type = "Crest"
+
     if card_type != "Follower":
         atk = None
         life = None
 
     skill_text = strip_html(
         _pick(
-            common,
-            "skill_text",
-            "skill_disc",
-            "org_skill_disc",
-            "description",
-            "text",
-            default="",
+            common, "skill_text", "skill_disc", "org_skill_disc", "description", "text"
         )
+        or spec.get("skill_text", "")
     )
     evo_skill_text = strip_html(
         _pick(evo, "skill_text", "skill_disc", "org_skill_disc", "description", "text")
@@ -338,11 +359,15 @@ def _normalize_record(
             common, "evo_skill_text", "evo_skill_disc", "org_evo_skill_disc", default=""
         )
     )
+    if evo_skill_text.strip() == skill_text.strip():
+        evo_skill_text = ""
+
     flavor_text = strip_html(
         _pick(common, "flavour_text", "flavor_text", "description_sub", default="")
     )
-
-    traits = _parse_traits(_pick(common, "traits", "tribe_name", "tribes", "trait"))
+    traits = _parse_traits(
+        _pick(common, "traits", "tribe_name", "tribes", "trait"), tribe_names
+    )
     keywords = extract_keywords(f"{skill_text}\n{evo_skill_text}")
 
     image_hash = str(
@@ -372,27 +397,38 @@ def _normalize_record(
         is_token = token_flag
     elif str(token_flag).lower() in ("1", "true"):
         is_token = True
-    elif card_set_id >= 90000:
+    elif (
+        card_set_id >= 90000
+        or card_id in all_specific_ids
+        or card_type in ("Crest", "Faith")
+    ):
         is_token = True
     elif card_set_name.lower() == "token":
         is_token = True
     else:
         is_token = False
 
+    if card_id in all_specific_ids or card_type in ("Crest", "Faith"):
+        is_token = True
+
     rot_flag = common.get("is_include_rotation")
     is_include_rotation: bool | None = rot_flag if isinstance(rot_flag, bool) else None
+    if is_token:
+        is_include_rotation = False
 
-    related_raw = _pick(
-        record, "related_card_ids", "related_ids", "token_ids", default=[]
-    )
-    if not related_raw:
-        related_raw = _pick(
-            common, "related_card_ids", "related_ids", "token_ids", default=[]
-        )
-    if isinstance(related_raw, list):
-        related_ids = [str(x).strip() for x in related_raw if str(x).strip()]
-    else:
-        related_ids = []
+    meta_entry = cards_meta.get(card_id, {})
+    merged_related: list[str] = []
+    for candidate in (
+        meta_entry.get("related", []),
+        meta_entry.get("specific", []),
+        _pick(record, "related_card_ids", "related_ids", "token_ids", default=[]),
+        _pick(common, "related_card_ids", "related_ids", "token_ids", default=[]),
+    ):
+        if isinstance(candidate, list):
+            for x in candidate:
+                rid = str(x).strip()
+                if rid and rid != card_id and rid not in merged_related:
+                    merged_related.append(rid)
 
     return {
         "card_id": card_id,
@@ -416,22 +452,50 @@ def _normalize_record(
         "evo_image_url": _build_image_url(evo_image_hash, img_lang),
         "is_token": is_token,
         "is_include_rotation": is_include_rotation,
-        "related_ids": related_ids,
+        "related_ids": merged_related,
     }
 
 
-def _extract_records_from_payload(
+def _extract_page_payload(
     payload: Any,
-) -> tuple[list[dict[str, Any]], int, dict[int, str]]:
+) -> tuple[
+    list[dict[str, Any]],
+    int,
+    dict[int, str],
+    dict[str, str],
+    dict[str, dict[str, list[str]]],
+    dict[str, dict[str, Any]],
+    int,
+]:
     records: list[dict[str, Any]] = []
     total_count = 0
     set_names: dict[int, str] = {}
+    tribe_names: dict[str, str] = {}
+    cards_meta: dict[str, dict[str, list[str]]] = {}
+    specific_info: dict[str, dict[str, Any]] = {}
 
     if isinstance(payload, list):
-        return [r for r in payload if isinstance(r, dict)], len(payload), set_names
+        items = [r for r in payload if isinstance(r, dict)]
+        return (
+            items,
+            len(items),
+            set_names,
+            tribe_names,
+            cards_meta,
+            specific_info,
+            len(items),
+        )
 
     if not isinstance(payload, dict):
-        return records, total_count, set_names
+        return (
+            records,
+            total_count,
+            set_names,
+            tribe_names,
+            cards_meta,
+            specific_info,
+            0,
+        )
 
     root = payload.get("data") if isinstance(payload.get("data"), dict) else payload
 
@@ -439,6 +503,18 @@ def _extract_records_from_payload(
         total_count = root["count"]
     elif isinstance(payload.get("count"), int):
         total_count = payload["count"]
+
+    raw_set_names = root.get("card_set_names")
+    if isinstance(raw_set_names, dict):
+        for k, v in raw_set_names.items():
+            try:
+                sid = int(k)
+                if sid < 10000:
+                    sid += 10000
+                if str(v).strip():
+                    set_names[sid] = str(v).strip()
+            except (TypeError, ValueError):
+                continue
 
     raw_sets = (
         root.get("card_sets") or root.get("card_set_list") or payload.get("card_sets")
@@ -450,31 +526,48 @@ def _extract_records_from_payload(
                     sid = int(s["card_set_id"])
                     if sid < 10000:
                         sid += 10000
-                    set_names[sid] = str(
-                        s.get("name") or s.get("card_set_name") or ""
-                    ).strip()
+                    sname = str(s.get("name") or s.get("card_set_name") or "").strip()
+                    if sname:
+                        set_names[sid] = sname
                 except (TypeError, ValueError):
                     continue
-    elif isinstance(raw_sets, dict):
-        for k, v in raw_sets.items():
-            try:
-                sid = int(k)
-                if sid < 10000:
-                    sid += 10000
-                if isinstance(v, dict):
-                    set_names[sid] = str(
-                        v.get("name") or v.get("card_set_name") or ""
-                    ).strip()
-                elif isinstance(v, str):
-                    set_names[sid] = v.strip()
-            except (TypeError, ValueError):
+
+    raw_tribes = root.get("tribe_names")
+    if isinstance(raw_tribes, dict):
+        for k, v in raw_tribes.items():
+            tribe_names[str(k).strip()] = str(v).strip()
+
+    raw_meta = root.get("cards")
+    if isinstance(raw_meta, dict):
+        for k, v in raw_meta.items():
+            if not isinstance(v, dict):
                 continue
+            rel = [
+                str(x).strip()
+                for x in (v.get("related_card_ids") or [])
+                if str(x).strip()
+            ]
+            spec = [
+                str(x).strip()
+                for x in (v.get("specific_effect_card_ids") or [])
+                if str(x).strip()
+            ]
+            cards_meta[str(k).strip()] = {"related": rel, "specific": spec}
+
+    raw_specific = root.get("specific_effect_card_info")
+    if isinstance(raw_specific, dict):
+        for k, v in raw_specific.items():
+            if isinstance(v, dict):
+                specific_info[str(k).strip()] = v
 
     container = None
-    for key in ("card_details", "cards", "card_list", "list", "items"):
+    for key in ("card_details", "card_list", "list", "items"):
         if key in root and root[key]:
             container = root[key]
             break
+
+    if container is None and isinstance(root.get("cards"), list):
+        container = root["cards"]
 
     if isinstance(container, dict):
         for k, v in container.items():
@@ -492,7 +585,22 @@ def _extract_records_from_payload(
     elif isinstance(container, list):
         records.extend([r for r in container if isinstance(r, dict)])
 
-    return records, total_count, set_names
+    sort_list = root.get("sort_card_id_list")
+    page_step = (
+        len(sort_list)
+        if isinstance(sort_list, list) and len(sort_list) > 0
+        else len(records)
+    )
+
+    return (
+        records,
+        total_count,
+        set_names,
+        tribe_names,
+        cards_meta,
+        specific_info,
+        page_step,
+    )
 
 
 def _parse_rotation_override() -> list[int] | None:
@@ -534,7 +642,9 @@ def save_normalized_cards(
 
     active_rotation_sets: set[int] = set()
     for card in deduped.values():
-        if override_ids is not None:
+        if card["is_token"]:
+            is_rot = False
+        elif override_ids is not None:
             is_rot = card["card_set_id"] in fallback_rotation_ids
         elif card.get("is_include_rotation") is not None:
             is_rot = bool(card["is_include_rotation"])
@@ -642,6 +752,9 @@ def save_normalized_cards(
         "saved_total": len(deduped),
         "tokens": sum(1 for c in deduped.values() if c["is_token"]),
         "playable": sum(1 for c in deduped.values() if not c["is_token"]),
+        "crests_and_faiths": sum(
+            1 for c in deduped.values() if c["card_type"] in ("Crest", "Faith")
+        ),
         "rotation_set_ids": sorted(active_rotation_sets),
         "updated_at": now,
     }
@@ -658,14 +771,15 @@ def recompute_rotation_flags() -> list[int]:
         conn.execute("UPDATE sets SET is_rotation = 0")
         for sid in rotation_ids:
             conn.execute(
-                "UPDATE cards SET is_rotation = 1 WHERE card_set_id = ?", (sid,)
+                "UPDATE cards SET is_rotation = 1 WHERE card_set_id = ? AND is_token = 0",
+                (sid,),
             )
             conn.execute("UPDATE sets SET is_rotation = 1 WHERE set_id = ?", (sid,))
     return sorted(rotation_ids)
 
 
 async def sync_from_official(
-    include_tokens: bool = True, max_pages: int = 120
+    include_tokens: bool = True, max_pages: int = 150
 ) -> dict[str, Any]:
     api_lang, img_lang = resolve_langs(CONFIG.svwb_lang)
     headers = {
@@ -673,12 +787,16 @@ async def sync_from_official(
         "Accept": "application/json",
         "User-Agent": "svwb-deck-architect/1.0",
     }
-    raw_records: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
+    raw_records_by_id: dict[str, dict[str, Any]] = {}
     all_set_names: dict[int, str] = {}
+    all_tribe_names: dict[str, str] = {}
+    all_cards_meta: dict[str, dict[str, list[str]]] = {}
+    all_specific_info: dict[str, dict[str, Any]] = {}
+    all_specific_ids: set[str] = set()
     first_payload_sample: dict[str, Any] | None = None
     offset = 0
     pages_fetched = 0
+    official_count = 0
 
     async with httpx.AsyncClient(
         timeout=25.0, headers=headers, follow_redirects=True
@@ -694,37 +812,62 @@ async def sync_from_official(
             if first_payload_sample is None:
                 first_payload_sample = payload
 
-            records, total_count, set_names = _extract_records_from_payload(payload)
+            (
+                records,
+                total_count,
+                set_names,
+                tribe_names,
+                cards_meta,
+                specific_info,
+                page_step,
+            ) = _extract_page_payload(payload)
+
+            if total_count > official_count:
+                official_count = total_count
             all_set_names.update(set_names)
+            all_tribe_names.update(tribe_names)
+            all_specific_info.update(specific_info)
+            all_specific_ids.update(specific_info.keys())
 
-            if not records:
-                break
+            for cid, meta in cards_meta.items():
+                existing = all_cards_meta.setdefault(
+                    cid, {"related": [], "specific": []}
+                )
+                for rid in meta["related"]:
+                    if rid not in existing["related"]:
+                        existing["related"].append(rid)
+                for sid in meta["specific"]:
+                    if sid not in existing["specific"]:
+                        existing["specific"].append(sid)
+                    all_specific_ids.add(sid)
 
-            new_in_page = 0
             for rec in records:
                 common = (
                     rec.get("common") if isinstance(rec.get("common"), dict) else rec
                 )
                 cid = str(
-                    _pick(common, "card_id", "id", "base_card_id", default="")
+                    _pick(
+                        common,
+                        "card_id",
+                        "id",
+                        "base_card_id",
+                        default=_pick(rec, "card_id", "id", default=""),
+                    )
                 ).strip()
-                if cid and cid in seen_ids:
-                    continue
                 if cid:
-                    seen_ids.add(cid)
-                raw_records.append(rec)
-                new_in_page += 1
+                    raw_records_by_id[cid] = rec
 
             pages_fetched += 1
-            if new_in_page == 0:
+            if page_step <= 0:
                 break
 
-            offset += len(records)
-            if total_count > 0 and offset >= total_count:
+            offset += page_step
+            if official_count > 0 and offset >= official_count:
                 break
 
             await asyncio.sleep(CONFIG.svwb_delay)
 
+    raw_records = list(raw_records_by_id.values())
     playable_sample = next(
         (
             r
@@ -740,8 +883,12 @@ async def sync_from_official(
                 "fetched_at": utc_now(),
                 "api_lang": api_lang,
                 "image_lang": img_lang,
+                "official_count": official_count,
                 "pages_fetched": pages_fetched,
                 "raw_count": len(raw_records),
+                "specific_effect_count": len(all_specific_ids),
+                "tribe_names": all_tribe_names,
+                "card_set_names": all_set_names,
                 "first_payload_keys": (
                     list(first_payload_sample.keys())
                     if isinstance(first_payload_sample, dict)
@@ -757,7 +904,15 @@ async def sync_from_official(
 
     normalized: list[dict[str, Any]] = []
     for rec in raw_records:
-        item = _normalize_record(rec, all_set_names, img_lang)
+        item = _normalize_record(
+            rec,
+            all_set_names,
+            all_tribe_names,
+            all_cards_meta,
+            all_specific_info,
+            all_specific_ids,
+            img_lang,
+        )
         if item:
             normalized.append(item)
 
@@ -769,6 +924,7 @@ async def sync_from_official(
     result = save_normalized_cards(normalized, all_set_names)
     result["api_lang"] = api_lang
     result["image_lang"] = img_lang
+    result["official_count"] = official_count
     result["pages_fetched"] = pages_fetched
     result["raw_records"] = len(raw_records)
     return result
@@ -776,10 +932,24 @@ async def sync_from_official(
 
 def import_cards_payload(payload: Any) -> dict[str, Any]:
     _, img_lang = resolve_langs(CONFIG.svwb_lang)
-    records, _, set_names = _extract_records_from_payload(payload)
+    records, _, set_names, tribe_names, cards_meta, specific_info, _ = (
+        _extract_page_payload(payload)
+    )
+    all_specific_ids = set(specific_info.keys())
+    for meta in cards_meta.values():
+        all_specific_ids.update(meta["specific"])
+
     normalized: list[dict[str, Any]] = []
     for rec in records:
-        item = _normalize_record(rec, set_names, img_lang)
+        item = _normalize_record(
+            rec,
+            set_names,
+            tribe_names,
+            cards_meta,
+            specific_info,
+            all_specific_ids,
+            img_lang,
+        )
         if item:
             normalized.append(item)
     if not normalized:
