@@ -59,6 +59,8 @@ def init_db() -> None:
                     "  evo_image_hash TEXT NOT NULL DEFAULT '',",
                     "  image_url TEXT NOT NULL DEFAULT '',",
                     "  evo_image_url TEXT NOT NULL DEFAULT '',",
+                    "  banner_hash TEXT NOT NULL DEFAULT '',",
+                    "  banner_url TEXT NOT NULL DEFAULT '',",
                     "  is_token INTEGER NOT NULL DEFAULT 0,",
                     "  is_rotation INTEGER NOT NULL DEFAULT 0,",
                     "  related_ids_json TEXT NOT NULL DEFAULT '[]',",
@@ -92,6 +94,17 @@ def init_db() -> None:
                 ]
             )
         )
+        existing_cols = {
+            row["name"] for row in conn.execute("PRAGMA table_info(cards)").fetchall()
+        }
+        if "banner_hash" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE cards ADD COLUMN banner_hash TEXT NOT NULL DEFAULT ''"
+            )
+        if "banner_url" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE cards ADD COLUMN banner_url TEXT NOT NULL DEFAULT ''"
+            )
 
 
 def deserialize_card(row: sqlite3.Row, owned_count: int = 0) -> dict[str, Any]:
@@ -115,6 +128,8 @@ def deserialize_card(row: sqlite3.Row, owned_count: int = 0) -> dict[str, Any]:
         "evo_image_hash": row["evo_image_hash"],
         "image_url": row["image_url"],
         "evo_image_url": row["evo_image_url"],
+        "banner_hash": row["banner_hash"],
+        "banner_url": row["banner_url"],
         "is_token": bool(row["is_token"]),
         "is_rotation": bool(row["is_rotation"]),
         "related_ids": json.loads(row["related_ids_json"]),

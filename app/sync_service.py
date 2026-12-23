@@ -19,6 +19,9 @@ OFFICIAL_CARDLIST_URL = f"{OFFICIAL_BASE}/web/CardList/cardList"
 OFFICIAL_IMAGE_TEMPLATE = (
     f"{OFFICIAL_BASE}/uploads/card_image/{{img_lang}}/card/{{img_hash}}.png"
 )
+OFFICIAL_BANNER_TEMPLATE = (
+    f"{OFFICIAL_BASE}/uploads/card_image/{{img_lang}}/list/{{img_hash}}.png"
+)
 
 API_LANG_MAP = {
     "en": "en",
@@ -237,6 +240,14 @@ def _build_image_url(img_hash: str, img_lang: str) -> str:
     return OFFICIAL_IMAGE_TEMPLATE.format(img_lang=img_lang, img_hash=img_hash)
 
 
+def _build_banner_url(banner_hash: str, img_lang: str) -> str:
+    if not banner_hash:
+        return ""
+    if banner_hash.startswith("http://") or banner_hash.startswith("https://"):
+        return banner_hash
+    return OFFICIAL_BANNER_TEMPLATE.format(img_lang=img_lang, img_hash=banner_hash)
+
+
 def _extract_evo_dict(record: dict[str, Any]) -> dict[str, Any]:
     evo_raw = record.get("evo")
     if isinstance(evo_raw, dict):
@@ -386,6 +397,15 @@ def _normalize_record(
             default="",
         )
     ).strip()
+    banner_hash = str(
+        _pick(
+            common,
+            "card_banner_image_hash",
+            "banner_hash",
+            "banner_image_hash",
+            default="",
+        )
+    ).strip()
 
     token_flag = common.get("is_token")
     if isinstance(token_flag, bool):
@@ -445,6 +465,8 @@ def _normalize_record(
         "evo_image_hash": evo_image_hash,
         "image_url": _build_image_url(image_hash, img_lang),
         "evo_image_url": _build_image_url(evo_image_hash, img_lang),
+        "banner_hash": banner_hash,
+        "banner_url": _build_banner_url(banner_hash, img_lang),
         "is_token": is_token,
         "is_include_rotation": is_include_rotation,
         "related_ids": merged_related,
@@ -543,6 +565,8 @@ def _synthesize_missing_specific_effects(
             "evo_image_hash": "",
             "image_url": parent["image_url"] if parent else "",
             "evo_image_url": "",
+            "banner_hash": parent["banner_hash"] if parent else "",
+            "banner_url": parent["banner_url"] if parent else "",
             "is_token": True,
             "is_include_rotation": False,
             "related_ids": related_ids,
@@ -787,8 +811,9 @@ def save_normalized_cards(
                         "  card_type, rarity, cost, atk, life,",
                         "  traits_json, keywords_json, skill_text, evo_skill_text, flavor_text,",
                         "  image_hash, evo_image_hash, image_url, evo_image_url,",
+                        "  banner_hash, banner_url,",
                         "  is_token, is_rotation, related_ids_json, updated_at",
-                        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         "ON CONFLICT(card_id) DO UPDATE SET",
                         "  name = excluded.name,",
                         "  card_class = excluded.card_class,",
@@ -808,6 +833,8 @@ def save_normalized_cards(
                         "  evo_image_hash = excluded.evo_image_hash,",
                         "  image_url = excluded.image_url,",
                         "  evo_image_url = excluded.evo_image_url,",
+                        "  banner_hash = excluded.banner_hash,",
+                        "  banner_url = excluded.banner_url,",
                         "  is_token = excluded.is_token,",
                         "  is_rotation = excluded.is_rotation,",
                         "  related_ids_json = excluded.related_ids_json,",
@@ -834,6 +861,8 @@ def save_normalized_cards(
                     card["evo_image_hash"],
                     card["image_url"],
                     card["evo_image_url"],
+                    card["banner_hash"],
+                    card["banner_url"],
                     1 if card["is_token"] else 0,
                     is_rot,
                     json.dumps(card["related_ids"], ensure_ascii=False),
@@ -848,6 +877,7 @@ def save_normalized_cards(
         "crests_and_faiths": sum(
             1 for c in deduped.values() if c["card_type"] in ("Crest", "Faith")
         ),
+        "banners_populated": sum(1 for c in deduped.values() if c["banner_url"]),
         "rotation_set_ids": sorted(active_rotation_sets),
         "updated_at": now,
     }

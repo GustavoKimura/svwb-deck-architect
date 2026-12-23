@@ -207,8 +207,9 @@ function renderCatalog() {
     grid.innerHTML = state.cards
         .map((c) => {
             const inDeck = getDeckCount(c.card_id);
-            const art = c.image_url
-                ? `<img src="${esc(c.image_url)}" alt="${esc(c.name)}" loading="lazy" data-fallback-name="${esc(c.name)}" />`
+            const artUrl = c.banner_url || c.image_url;
+            const art = artUrl
+                ? `<img src="${esc(artUrl)}" alt="${esc(c.name)}" loading="lazy" data-fallback-name="${esc(c.name)}" />`
                 : `<div class="card-art-fallback"><strong>${esc(c.name)}</strong><span>${esc(c.card_type)} &middot; ${esc(c.card_set_name)}</span></div>`;
             const stats =
                 c.card_type === "Follower"
@@ -430,9 +431,9 @@ function renderOtkGroups() {
         .map(
             (g, i) => `
         <div class="otk-group-row">
-          <input class="input" data-otk-label="${i}" value="${esc(g.label)}" placeholder="Piece name" />
-          <input class="input mono" type="number" min="1" max="40" data-otk-copies="${i}" value="${g.copies}" title="Copies in deck" />
-          <input class="input mono" type="number" min="1" max="10" data-otk-need="${i}" value="${g.min_needed}" title="Copies needed" />
+          <input id="otk-label-${i}" name="otk_label_${i}" class="input" data-otk-label="${i}" value="${esc(g.label)}" placeholder="Piece name" />
+          <input id="otk-copies-${i}" name="otk_copies_${i}" class="input mono" type="number" min="1" max="40" data-otk-copies="${i}" value="${g.copies}" title="Copies in deck" />
+          <input id="otk-need-${i}" name="otk_need_${i}" class="input mono" type="number" min="1" max="10" data-otk-need="${i}" value="${g.min_needed}" title="Copies needed" />
           <button class="btn btn-xs btn-danger" data-otk-rm="${i}">&times;</button>
         </div>
       `
