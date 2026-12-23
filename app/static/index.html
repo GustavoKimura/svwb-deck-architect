@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SVWB Deck Architect</title>
+    <link rel="icon" type="image/svg+xml"
+        href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%238b5cf6'/%3E%3Cstop offset='1' stop-color='%2322d3ee'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Arial' font-weight='700' font-size='36' fill='%23080b12'%3EA%3C/text%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap"
+        rel="stylesheet" />
+    <link rel="stylesheet" href="/static/styles.css" />
+</head>
+
+<body>
+    <div class="ambient-glow glow-a"></div>
+    <div class="ambient-glow glow-b"></div>
+
+    <div class="app-shell">
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-mark">A</div>
+                <div>
+                    <div class="brand-title">SVWB Deck Architect</div>
+                    <div class="brand-sub">Rotation Explorer &middot; Collection Vault &middot; OTK Lab</div>
+                </div>
+            </div>
+
+            <nav class="nav-tabs" id="nav-tabs">
+                <button class="nav-tab active" data-tab="catalog">Catalog</button>
+                <button class="nav-tab" data-tab="builder">Deck &amp; OTK Lab</button>
+                <button class="nav-tab" data-tab="ai">AI Architect</button>
+                <button class="nav-tab" data-tab="settings">Data &amp; Settings</button>
+            </nav>
+
+            <div class="topbar-status">
+                <span class="pill" id="stat-cards">0 cards</span>
+                <span class="pill pill-accent" id="stat-owned">0 owned</span>
+                <button class="btn btn-primary btn-sm" id="btn-quick-sync">Sync Official</button>
+            </div>
+        </header>
+
+        <main class="main-content">
+            <section class="tab-panel active" id="panel-catalog">
+                <div class="workspace-split">
+                    <div class="catalog-column">
+                        <div class="glass-card filters-card">
+                            <div class="filters-row">
+                                <input type="search" id="filter-q" class="input grow"
+                                    placeholder="Search card name, effect text, or trait... (Press /)" />
+                                <select id="filter-format" class="select">
+                                    <option value="rotation">Rotation</option>
+                                    <option value="all">All Sets</option>
+                                </select>
+                                <select id="filter-set" class="select">
+                                    <option value="">All Expansions</option>
+                                </select>
+                                <select id="filter-type" class="select">
+                                    <option value="">All Types</option>
+                                    <option value="Follower">Follower</option>
+                                    <option value="Spell">Spell</option>
+                                    <option value="Amulet">Amulet</option>
+                                </select>
+                                <select id="filter-rarity" class="select">
+                                    <option value="">All Rarities</option>
+                                    <option value="Bronze">Bronze</option>
+                                    <option value="Silver">Silver</option>
+                                    <option value="Gold">Gold</option>
+                                    <option value="Legendary">Legendary</option>
+                                </select>
+                                <select id="filter-owned" class="select">
+                                    <option value="all">Ownership: All</option>
+                                    <option value="owned">Owned Only</option>
+                                    <option value="missing">Missing Only</option>
+                                </select>
+                            </div>
+
+                            <div class="filters-row secondary-row">
+                                <div class="chip-group" id="class-chips"></div>
+                                <div class="cost-group" id="cost-chips"></div>
+                            </div>
+
+                            <div class="filters-row keyword-row">
+                                <div class="chip-group" id="keyword-chips"></div>
+                                <label class="toggle-inline">
+                                    <input type="checkbox" id="filter-tokens" />
+                                    <span>Include Tokens</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="results-bar">
+                            <span id="catalog-count" class="muted">Loading catalog...</span>
+                            <div class="pager">
+                                <button class="btn btn-ghost btn-sm" id="btn-prev-page">Prev</button>
+                                <span class="mono" id="page-indicator">1 / 1</span>
+                                <button class="btn btn-ghost btn-sm" id="btn-next-page">Next</button>
+                            </div>
+                        </div>
+
+                        <div id="catalog-grid" class="card-grid"></div>
+                    </div>
+
+                    <aside class="deck-dock glass-card">
+                        <div class="dock-header">
+                            <div>
+                                <div class="dock-title" id="dock-deck-name">New Runecraft Deck</div>
+                                <div class="dock-meta">
+                                    <span id="dock-total" class="mono">0/40</span>
+                                    <span id="dock-vials" class="mono warn-text">0 vials</span>
+                                </div>
+                            </div>
+                            <span class="badge" id="dock-valid-badge">Draft</span>
+                        </div>
+
+                        <div class="dock-controls">
+                            <select id="dock-class" class="select select-sm"></select>
+                            <select id="dock-format" class="select select-sm">
+                                <option value="rotation">Rotation</option>
+                                <option value="unlimited">Unlimited</option>
+                            </select>
+                        </div>
+
+                        <div class="mini-curve" id="dock-curve"></div>
+                        <div class="dock-list" id="dock-list"></div>
+
+                        <div class="dock-actions">
+                            <button class="btn btn-primary btn-sm grow" id="btn-dock-save">Save Deck</button>
+                            <button class="btn btn-ghost btn-sm" id="btn-dock-clear">Clear</button>
+                        </div>
+                    </aside>
+                </div>
+            </section>
+
+            <section class="tab-panel" id="panel-builder">
+                <div class="builder-layout">
+                    <div class="glass-card panel-block">
+                        <div class="section-head">
+                            <h2>Saved Decks</h2>
+                            <button class="btn btn-primary btn-sm" id="btn-new-deck">New Deck</button>
+                        </div>
+                        <div id="saved-decks-list" class="saved-decks-list"></div>
+
+                        <div class="divider"></div>
+
+                        <div class="section-head">
+                            <h3>Import / Export Text</h3>
+                        </div>
+                        <textarea id="deck-import-text" class="textarea mono" rows="5"
+                            placeholder="3x Example Spell&#10;3 Example Follower"></textarea>
+                        <div class="row-actions">
+                            <button class="btn btn-ghost btn-sm" id="btn-import-text">Import into Active Deck</button>
+                            <button class="btn btn-ghost btn-sm" id="btn-export-text">Copy Active Deck Text</button>
+                        </div>
+                    </div>
+
+                    <div class="glass-card panel-block">
+                        <div class="section-head">
+                            <h2>Active Deck Details</h2>
+                            <div class="row-actions">
+                                <button class="btn btn-primary btn-sm" id="btn-builder-save">Save</button>
+                                <button class="btn btn-danger btn-sm" id="btn-builder-delete">Delete</button>
+                            </div>
+                        </div>
+
+                        <div class="form-grid">
+                            <label class="field">
+                                <span>Deck Name</span>
+                                <input type="text" id="deck-name-input" class="input"
+                                    placeholder="Winterfest Spellboost OTK" />
+                            </label>
+                            <label class="field">
+                                <span>Archetype</span>
+                                <input type="text" id="deck-archetype-input" class="input"
+                                    placeholder="Spellboost OTK" />
+                            </label>
+                            <label class="field">
+                                <span>Leader Class</span>
+                                <select id="deck-class-input" class="select"></select>
+                            </label>
+                            <label class="field">
+                                <span>Format</span>
+                                <select id="deck-format-input" class="select">
+                                    <option value="rotation">Rotation</option>
+                                    <option value="unlimited">Unlimited</option>
+                                </select>
+                            </label>
+                        </div>
+
+                        <label class="field">
+                            <span>OTK Lethal Line / Notes</span>
+                            <textarea id="deck-otk-notes" class="textarea" rows="3"
+                                placeholder="Step-by-step lethal sequence (PP, EP/SEP, Bonus PP, Board space)..."></textarea>
+                        </label>
+
+                        <div id="validation-banner" class="validation-box"></div>
+                        <div class="curve-large" id="builder-curve"></div>
+                        <div class="stats-strip" id="builder-stats"></div>
+                        <div id="builder-cards-table" class="builder-table"></div>
+                    </div>
+
+                    <div class="glass-card panel-block">
+                        <div class="section-head">
+                            <h2>OTK Probability Lab</h2>
+                            <span class="badge" id="otk-method-badge">Exact</span>
+                        </div>
+
+                        <div class="form-grid">
+                            <label class="field">
+                                <span>Deck Size</span>
+                                <input type="number" id="otk-deck-size" class="input mono" value="40" min="10"
+                                    max="60" />
+                            </label>
+                            <label class="field">
+                                <span>Max Turn</span>
+                                <input type="number" id="otk-max-turn" class="input mono" value="10" min="1" max="15" />
+                            </label>
+                            <label class="field">
+                                <span>Extra Draws / Turn</span>
+                                <input type="number" id="otk-extra-per-turn" class="input mono" value="0.5" min="0"
+                                    max="5" step="0.1" />
+                            </label>
+                            <label class="field">
+                                <span>Flat Extra Draws</span>
+                                <input type="number" id="otk-flat-extra" class="input mono" value="0" min="0"
+                                    max="15" />
+                            </label>
+                        </div>
+
+                        <label class="toggle-inline">
+                            <input type="checkbox" id="otk-mulligan" checked />
+                            <span>Model SV:WB 4-card single redraw mulligan (25,000 seeded trials)</span>
+                        </label>
+
+                        <div class="section-head compact-head">
+                            <h3>Combo Piece Groups</h3>
+                            <button class="btn btn-ghost btn-sm" id="btn-add-otk-group">+ Group</button>
+                        </div>
+                        <div id="otk-groups-container" class="otk-groups"></div>
+
+                        <button class="btn btn-primary full-width" id="btn-run-otk">Calculate OTK Odds</button>
+                        <div id="otk-results" class="otk-results"></div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="tab-panel" id="panel-ai">
+                <div class="ai-layout">
+                    <div class="glass-card panel-block">
+                        <div class="section-head">
+                            <h2>AI Deck Architect</h2>
+                            <span class="badge" id="ai-active-badge">Prompt Export</span>
+                        </div>
+
+                        <div class="form-grid">
+                            <label class="field">
+                                <span>Provider</span>
+                                <select id="ai-provider" class="select">
+                                    <option value="prompt">Prompt Pack (Zero Cost)</option>
+                                    <option value="gemini">Google Gemini</option>
+                                    <option value="openai">OpenAI / Compatible</option>
+                                    <option value="anthropic">Anthropic Claude</option>
+                                    <option value="ollama">Local Ollama</option>
+                                </select>
+                            </label>
+                            <label class="field">
+                                <span>Model Override</span>
+                                <input type="text" id="ai-model" class="input mono" placeholder="Default model" />
+                            </label>
+                            <label class="field">
+                                <span>Leader Class</span>
+                                <select id="ai-class" class="select"></select>
+                            </label>
+                            <label class="field">
+                                <span>Format</span>
+                                <select id="ai-format" class="select">
+                                    <option value="rotation">Rotation</option>
+                                    <option value="unlimited">Unlimited</option>
+                                </select>
+                            </label>
+                        </div>
+
+                        <label class="field">
+                            <span>Archetype Preset</span>
+                            <input type="text" id="ai-archetype" class="input" value="Runecraft OTK Combo" />
+                        </label>
+
+                        <div class="chip-group preset-chips">
+                            <button class="chip"
+                                data-preset="Build a consistent Runecraft Spellboost OTK mixing Winterfest Wonders cards with the current Rotation pool. Aim for a Turn 8 to Turn 10 lethal line of 20+ damage.">Spellboost
+                                OTK</button>
+                            <button class="chip"
+                                data-preset="Build a Runecraft Earth Rite burst OTK blending Rotation staples and Winterfest Wonders. Verify exact Earth Sigil counts, Super-Evolve knockback damage, and PP curve.">Earth
+                                Rite Burst</button>
+                            <button class="chip"
+                                data-preset="Build a budget-friendly Runecraft Rotation OTK prioritizing cards I already own and minimizing Legendary vial crafts.">Budget
+                                Owned OTK</button>
+                        </div>
+
+                        <label class="field">
+                            <span>Strategy Prompt</span>
+                            <textarea id="ai-goal" class="textarea"
+                                rows="5">Build a consistent Runecraft OTK mixing Winterfest Wonders cards with the current Rotation pool. Verify exact 20+ damage lethal math including Super-Evolution (+3/+3 and 1 knockback damage) and Bonus PP rules.</textarea>
+                        </label>
+
+                        <label class="toggle-inline">
+                            <input type="checkbox" id="ai-prioritize-owned" checked />
+                            <span>Prioritize owned copies from my Collection Vault</span>
+                        </label>
+
+                        <div class="row-actions">
+                            <button class="btn btn-primary grow" id="btn-ai-generate">Run Architect</button>
+                            <button class="btn btn-ghost" id="btn-ai-prompt-pack">Copy Prompt Pack</button>
+                        </div>
+                    </div>
+
+                    <div class="glass-card panel-block">
+                        <div class="section-head">
+                            <h2>Blueprint Output</h2>
+                            <button class="btn btn-primary btn-sm" id="btn-load-ai-deck" disabled>Load into
+                                Builder</button>
+                        </div>
+                        <div id="ai-output" class="ai-output empty-state">
+                            Select a provider and run the Architect, or generate a copy-ready Prompt Pack containing
+                            exact SV:WB rules, your Rotation pool, and your owned collection.
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="tab-panel" id="panel-settings">
+                <div class="settings-layout">
+                    <div class="glass-card panel-block">
+                        <div class="section-head">
+                            <h2>Official Card Sync</h2>
+                            <span class="badge" id="sync-status-badge">Ready</span>
+                        </div>
+                        <p class="muted">Fetches public card metadata directly from shadowverse-wb.com (Lang: eng).
+                            Never hooks game memory, local client files, or live match traffic.</p>
+                        <div class="row-actions">
+                            <button class="btn btn-primary" id="btn-sync-full">Sync Official Database</button>
+                            <button class="btn btn-ghost" id="btn-view-diagnostics">Inspect Raw Schema</button>
+                        </div>
+                        <pre id="sync-log" class="code-box mono">No sync run in this session.</pre>
+
+                        <div class="divider"></div>
+
+                        <div class="section-head">
+                            <h3>Import Card Pool JSON</h3>
+                        </div>
+                        <textarea id="import-cards-json" class="textarea mono" rows="5"
+                            placeholder='[{"card_id":"11134110","name":"Sample Card","card_class":"Runecraft","card_set_id":10011,"card_type":"Spell","rarity":"Gold","cost":2,"skill_text":"Spellboost: Deal 2 damage."}]'></textarea>
+                        <button class="btn btn-ghost btn-sm" id="btn-import-cards-json">Import Cards JSON</button>
+                    </div>
+
+                    <div class="glass-card panel-block">
+                        <div class="section-head">
+                            <h2>Collection Backup &amp; Runtime Config</h2>
+                        </div>
+                        <div class="row-actions">
+                            <button class="btn btn-ghost" id="btn-export-collection">Export Collection JSON</button>
+                            <label class="btn btn-ghost file-btn">
+                                Import Collection JSON
+                                <input type="file" id="file-import-collection" accept=".json" hidden />
+                            </label>
+                        </div>
+
+                        <div class="divider"></div>
+
+                        <div class="form-grid">
+                            <label class="field">
+                                <span>Default AI Provider</span>
+                                <select id="cfg-provider" class="select">
+                                    <option value="prompt">Prompt Pack</option>
+                                    <option value="gemini">Gemini</option>
+                                    <option value="openai">OpenAI / Compatible</option>
+                                    <option value="anthropic">Anthropic</option>
+                                    <option value="ollama">Ollama</option>
+                                </select>
+                            </label>
+                            <label class="field">
+                                <span>Default AI Model</span>
+                                <input type="text" id="cfg-model" class="input mono"
+                                    placeholder="e.g. gemini-2.5-pro" />
+                            </label>
+                            <label class="field">
+                                <span>OpenAI-Compatible Base URL</span>
+                                <input type="text" id="cfg-base-url" class="input mono"
+                                    placeholder="Optional override" />
+                            </label>
+                            <label class="field">
+                                <span>Rotation Set Override (IDs)</span>
+                                <input type="text" id="cfg-rotation-override" class="input mono"
+                                    placeholder="Auto latest 6 (e.g. 10006,10007,...)" />
+                            </label>
+                        </div>
+
+                        <div class="env-keys-status" id="env-keys-status"></div>
+                        <button class="btn btn-primary" id="btn-save-settings">Save Settings</button>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <div class="modal-backdrop" id="card-modal" hidden>
+        <div class="modal-card glass-card">
+            <button class="modal-close" id="modal-close">&times;</button>
+            <div id="modal-body"></div>
+        </div>
+    </div>
+
+    <div class="toast-stack" id="toast-stack"></div>
+
+    <script type="module" src="/static/app.js"></script>
+</body>
+
+</html>
