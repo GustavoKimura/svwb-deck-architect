@@ -309,6 +309,33 @@ def list_cards(
         where.append("COALESCE(col.count, 0) = 0")
 
     where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+    order_sql = "\n".join(
+        [
+            "ORDER BY",
+            "  c.cost ASC,",
+            "  CASE c.card_class",
+            "    WHEN 'Neutral' THEN 0",
+            "    WHEN 'Forestcraft' THEN 1",
+            "    WHEN 'Swordcraft' THEN 2",
+            "    WHEN 'Runecraft' THEN 3",
+            "    WHEN 'Dragoncraft' THEN 4",
+            "    WHEN 'Abysscraft' THEN 5",
+            "    WHEN 'Havencraft' THEN 6",
+            "    WHEN 'Portalcraft' THEN 7",
+            "    ELSE 99",
+            "  END ASC,",
+            "  CASE c.card_type",
+            "    WHEN 'Follower' THEN 1",
+            "    WHEN 'Spell' THEN 2",
+            "    WHEN 'Amulet' THEN 3",
+            "    WHEN 'Crest' THEN 4",
+            "    WHEN 'Faith' THEN 5",
+            "    ELSE 99",
+            "  END ASC,",
+            "  c.card_set_id ASC,",
+            "  CAST(c.card_id AS INTEGER) ASC",
+        ]
+    )
     offset = (page - 1) * limit
 
     with get_conn() as conn:
@@ -321,7 +348,7 @@ def list_cards(
             f"SELECT c.*, COALESCE(col.count, 0) AS owned_count "
             f"FROM cards c LEFT JOIN collection col ON col.card_id = c.card_id "
             f"{where_sql} "
-            f"ORDER BY c.card_set_id DESC, c.cost ASC, c.name ASC "
+            f"{order_sql} "
             f"LIMIT ? OFFSET ?",
             [*params, limit, offset],
         ).fetchall()
