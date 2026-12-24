@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { syncOtkDeckDropdown } from "./otk.js";
 import {
     adjustActiveDeckCard,
     countActivePickerFilters,
@@ -64,6 +65,7 @@ export async function refreshValidation() {
 
     const val = await api.validateDeck(cleanCards);
     state.activeValidation = val;
+    syncOtkDeckDropdown();
 
     renderCurve(document.getElementById("builder-curve"), val.curve);
 

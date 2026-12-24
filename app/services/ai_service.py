@@ -13,7 +13,6 @@ DEFAULT_MODELS = {
     "openai": "gpt-4.1",
     "anthropic": "claude-sonnet-4-20250514",
     "ollama": "qwen2.5:14b",
-    "prompt": "prompt-export",
 }
 
 
@@ -23,17 +22,23 @@ def resolve_ai_config() -> dict[str, str]:
         .strip()
         .lower()
     )
-    model = (get_setting("ai_model", CONFIG.default_ai_model) or "").strip()
+    stored_model = (get_setting("ai_model", CONFIG.default_ai_model) or "").strip()
+    if stored_model == "prompt-export":
+        stored_model = ""
     base_url = (
         (get_setting("ai_base_url", CONFIG.default_ai_base_url) or "")
         .strip()
         .rstrip("/")
     )
-    if not model:
-        model = DEFAULT_MODELS.get(provider, "")
+    effective_model = (
+        ""
+        if provider == "prompt"
+        else (stored_model or DEFAULT_MODELS.get(provider, ""))
+    )
     return {
         "provider": provider,
-        "model": model,
+        "model": effective_model,
+        "stored_model": stored_model,
         "base_url": base_url,
     }
 
@@ -57,7 +62,14 @@ async def generate_deck_with_ai(
 ) -> dict[str, Any]:
     cfg = resolve_ai_config()
     provider = (provider_override or cfg["provider"]).strip().lower()
-    model = (model_override or cfg["model"] or DEFAULT_MODELS.get(provider, "")).strip()
+    clean_override = (model_override or "").strip()
+    if clean_override == "prompt-export":
+        clean_override = ""
+    model = (
+        ""
+        if provider == "prompt"
+        else (clean_override or cfg["stored_model"] or DEFAULT_MODELS.get(provider, ""))
+    )
     base_url = cfg["base_url"]
 
     pack = build_prompt_pack(goal, archetype, pool_cards, related_cards)
@@ -65,7 +77,7 @@ async def generate_deck_with_ai(
         return {
             "mode": "prompt",
             "provider": "prompt",
-            "model": "prompt-export",
+            "model": "",
             "pool_size": len(pool_cards),
             "related_size": len(related_cards or []),
             "prompt_pack": pack,

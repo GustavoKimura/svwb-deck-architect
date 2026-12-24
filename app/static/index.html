@@ -72,7 +72,7 @@
 
             <div class="topbar-status">
                 <span class="pill pill-accent" id="stat-rotation">Runecraft Rotation</span>
-                <span class="pill" id="ai-active-badge">prompt &middot; auto</span>
+                <span class="pill" id="ai-active-badge">Prompt Pack</span>
             </div>
         </header>
 
@@ -112,7 +112,7 @@
                             </label>
                         </div>
 
-                        <label class="field">
+                        <label class="field" id="ai-model-field" hidden>
                             <span>Model Override (Optional)</span>
                             <input type="text" id="ai-model" class="input mono" placeholder="Default provider model" />
                         </label>
@@ -324,6 +324,11 @@
                                 <span class="badge" id="otk-method-badge">Ready</span>
                             </div>
 
+                            <div class="otk-explainer">
+                                Calculates your <strong>% chance to draw all required combo pieces</strong> by each turn
+                                (4-card opening hand + 1 draw/turn + optional mulligan + extra spell draw).
+                            </div>
+
                             <div class="form-grid">
                                 <label class="field">
                                     <span>Deck Size</span>
@@ -341,7 +346,7 @@
                                         max="5" step="0.1" />
                                 </label>
                                 <label class="field">
-                                    <span>Flat Extra Draws</span>
+                                    <span>Flat Bonus Draws</span>
                                     <input type="number" id="otk-flat-extra" class="input mono" value="0" min="0"
                                         max="15" />
                                 </label>
@@ -349,19 +354,22 @@
 
                             <label class="toggle-inline">
                                 <input type="checkbox" id="otk-mulligan" checked />
-                                <span>Model SV:WB 4-card single redraw mulligan (25,000 trials)</span>
+                                <span>Mulligan for these combo pieces (SV:WB 4-card redraw)</span>
                             </label>
 
                             <div class="section-head compact-head">
-                                <h3>Combo Pieces</h3>
-                                <div class="row-actions compact-actions">
-                                    <button class="btn btn-ghost btn-xs" id="btn-otk-from-deck">From Deck</button>
-                                    <button class="btn btn-ghost btn-xs" id="btn-add-otk-group">+ Piece</button>
-                                </div>
+                                <h3>Required Combo Pieces</h3>
+                                <button class="btn btn-ghost btn-xs" id="btn-add-otk-group">+ Custom Group</button>
+                            </div>
+
+                            <div class="otk-add-row">
+                                <select id="otk-deck-card-select" class="select select-sm grow">
+                                    <option value="">+ Add card from active deck...</option>
+                                </select>
                             </div>
 
                             <div class="otk-col-headers">
-                                <span>Piece Label</span>
+                                <span>Piece / Group</span>
                                 <span>Copies</span>
                                 <span>Need</span>
                                 <span></span>
@@ -400,7 +408,7 @@
                             <label class="field">
                                 <span>Default Model</span>
                                 <input type="text" id="cfg-model" class="input mono"
-                                    placeholder="e.g. gemini-2.5-pro" />
+                                    placeholder="Not used for Prompt Pack" />
                             </label>
                         </div>
 

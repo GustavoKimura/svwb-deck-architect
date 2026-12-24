@@ -68,7 +68,7 @@ KNOWN_SET_NAMES = {
 
 SVWB_RULES_PROMPT = "\n".join(
     [
-        "GAME: Shadowverse: Worlds Beyond (Global) — Rotation Format Only.",
+        "GAME: Shadowverse: Worlds Beyond (Global) - Rotation Format Only.",
         "DECK RULES: Exactly 40 Rotation-legal Runecraft and Neutral cards. Max 3 copies per card name (reprints share the limit). Tokens, Crests, and Faiths cannot be included in decklists.",
         "LEADER & ZONES: Starting Defense 20. Hand max 9 (overdraw destroys cards). Field max 5 (Followers + Amulets). Leader Area max 5 combined Crests + Faiths.",
         "RESOURCES: Both players draw 1 card on Turn 1 (after 4-card opening hand and single redraw mulligan). Max PP rises +1 per turn up to 10.",

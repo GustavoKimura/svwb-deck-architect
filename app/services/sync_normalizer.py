@@ -646,8 +646,7 @@ def filter_runecraft_rotation_pool(
     )
     fallback_rotation_ids = compute_rotation_set_ids(all_playable_set_ids)
 
-    rotation_playable_ids: set[str] = set()
-    active_set_ids: set[int] = set()
+    best_playable_by_name: dict[tuple[str, str], dict[str, Any]] = {}
     for card in cards_by_id.values():
         if card["is_token"] or card["card_class"] not in ALLOWED_CLASSES:
             continue
@@ -655,9 +654,15 @@ def filter_runecraft_rotation_pool(
             is_rot = bool(card["is_include_rotation"])
         else:
             is_rot = card["card_set_id"] in fallback_rotation_ids
-        if is_rot:
-            rotation_playable_ids.add(card["card_id"])
-            active_set_ids.add(card["card_set_id"])
+        if not is_rot:
+            continue
+        key = (card["card_class"], card["name"].strip().lower())
+        existing = best_playable_by_name.get(key)
+        if not existing or card["card_set_id"] > existing["card_set_id"]:
+            best_playable_by_name[key] = card
+
+    rotation_playable_ids = {c["card_id"] for c in best_playable_by_name.values()}
+    active_set_ids = {c["card_set_id"] for c in best_playable_by_name.values()}
 
     if not rotation_playable_ids:
         raise RuntimeError(

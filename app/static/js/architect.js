@@ -2,23 +2,46 @@ import { api } from "./api.js";
 import { setActiveDeck, state } from "./state.js";
 import { esc, renderCardThumb, renderCurve, toast, withButtonLoading } from "./ui.js";
 
+const PROVIDER_PLACEHOLDERS = {
+    gemini: "Default: gemini-2.5-pro",
+    openai: "Default: gpt-4.1",
+    anthropic: "Default: claude-sonnet-4-20250514",
+    ollama: "Default: qwen2.5:14b",
+};
+
 let activeGenTimer = null;
 
 function setBlueprintButtons(enabled) {
-    document.getElementById("btn-load-ai-deck").disabled = !enabled;
-    document.getElementById("btn-ai-save-deck").disabled = !enabled;
+    const saveBtn = document.getElementById("btn-ai-save-deck");
+    const loadBtn = document.getElementById("btn-load-ai-deck");
+    saveBtn.disabled = !enabled;
+    loadBtn.disabled = !enabled;
+    if (enabled && state.lastAiProposal?.savedDeckId) {
+        saveBtn.textContent = "Update Saved Deck";
+    } else {
+        saveBtn.textContent = "Save Deck";
+    }
 }
 
 export function syncProviderControls() {
     const provider = document.getElementById("ai-provider").value;
     const primaryBtn = document.getElementById("btn-ai-generate");
     const secondaryBtn = document.getElementById("btn-ai-prompt-pack");
+    const modelField = document.getElementById("ai-model-field");
+    const modelInput = document.getElementById("ai-model");
+
     if (provider === "prompt") {
         primaryBtn.textContent = "Generate & Copy Prompt Pack";
         secondaryBtn.hidden = true;
+        modelField.hidden = true;
     } else {
         primaryBtn.textContent = "Generate Deck with AI";
         secondaryBtn.hidden = false;
+        modelField.hidden = false;
+        if (modelInput.value.trim() === "prompt-export") {
+            modelInput.value = "";
+        }
+        modelInput.placeholder = PROVIDER_PLACEHOLDERS[provider] || "Default provider model";
     }
 }
 
@@ -109,7 +132,8 @@ async function runArchitect(forcePromptOnly, triggerBtn) {
     }
 
     const provider = forcePromptOnly ? "prompt" : document.getElementById("ai-provider").value;
-    const model = document.getElementById("ai-model").value.trim() || null;
+    const rawModel = document.getElementById("ai-model").value.trim();
+    const model = provider === "prompt" || rawModel === "prompt-export" ? null : rawModel || null;
     const payload = {
         goal,
         archetype: document.getElementById("ai-archetype").value.trim() || "Runecraft Rotation",
@@ -209,21 +233,24 @@ export function bindArchitectEvents({ onDeckSaved, onOpenInStudio }) {
         if (!state.lastAiProposal) return;
         await withButtonLoading(e.currentTarget, "Saving...", async () => {
             const p = state.lastAiProposal;
-            const cleanCards = (p.cards || [])
-                .map((c) => ({ card_id: String(c.card_id), count: Number(c.count || 0) }))
-                .filter((c) => c.card_id && c.count > 0);
-            const saved = await api.createDeck({
+            const payload = {
                 name: p.deck_name || "Runecraft Rotation Deck",
                 archetype: p.archetype || "",
                 notes: p.notes || p.summary || "",
                 gameplan: Array.isArray(p.gameplan) ? p.gameplan.join("\n\n") : String(p.gameplan || ""),
-                cards: cleanCards,
-            });
+                cards: (p.cards || [])
+                    .map((c) => ({ card_id: String(c.card_id), count: Number(c.count || 0) }))
+                    .filter((c) => c.card_id && c.count > 0),
+            };
+            const saved = p.savedDeckId
+                ? await api.updateDeck(p.savedDeckId, payload)
+                : await api.createDeck(payload);
             state.lastAiProposal.savedDeckId = saved.id;
             setActiveDeck(saved, false);
-            toast(`Saved deck: ${saved.name}`, "success");
+            toast(p.savedDeckId ? `Updated deck: ${saved.name}` : `Saved deck: ${saved.name}`, "success");
             await onDeckSaved();
         });
+        setBlueprintButtons(true);
     });
 
     document.getElementById("btn-load-ai-deck").addEventListener("click", () => {
