@@ -37,9 +37,7 @@ def resolve_ai_config() -> dict[str, str]:
     }
 
 
-def _format_card_line(
-    c: dict[str, Any], include_owned: bool, prioritize_owned: bool
-) -> str:
+def _format_card_line(c: dict[str, Any], is_playable: bool) -> str:
     stats = (
         f"{c['atk']}/{c['life']}" if c["card_type"] == "Follower" else c["card_type"]
     )
@@ -48,16 +46,13 @@ def _format_card_line(
     evo = " | ".join(line for line in c["evo_skill_text"].splitlines() if line)
     evo_part = f" || EVO: {evo}" if evo else ""
     rel_part = f" || Refs:{','.join(c['related_ids'])}" if c.get("related_ids") else ""
-    if include_owned:
-        owned_tag = f"owned:{c.get('owned', 0)}"
-        if prioritize_owned and c.get("owned", 0) == 0:
-            owned_tag = "owned:0(craft)"
+    if is_playable:
         set_tag = (
             f"S{c['card_set_id'] - 10000}" if c["card_set_id"] != 10000 else "BASIC"
         )
         return (
             f"[{c['card_id']}] {c['name']} | {c['card_class']} | {set_tag} | {c['rarity']} | "
-            f"PP:{c['cost']} | {stats} | {owned_tag} | Traits:{traits} | {skill}{evo_part}{rel_part}"
+            f"PP:{c['cost']} | {stats} | Traits:{traits} | {skill}{evo_part}{rel_part}"
         )
     return (
         f"[{c['card_id']}] {c['name']} | {c['card_class']} | {c['card_type']} | "
@@ -65,7 +60,7 @@ def _format_card_line(
     )
 
 
-def compact_pool_for_prompt(cards: list[dict[str, Any]], prioritize_owned: bool) -> str:
+def compact_pool_for_prompt(cards: list[dict[str, Any]]) -> str:
     sorted_cards = sorted(
         cards,
         key=lambda c: (
@@ -75,48 +70,45 @@ def compact_pool_for_prompt(cards: list[dict[str, Any]], prioritize_owned: bool)
             c["name"],
         ),
     )
-    return "\n".join(_format_card_line(c, True, prioritize_owned) for c in sorted_cards)
+    return "\n".join(_format_card_line(c, True) for c in sorted_cards)
 
 
 def compact_related_for_prompt(related_cards: list[dict[str, Any]]) -> str:
     sorted_rel = sorted(
         related_cards, key=lambda c: (c["card_type"], c["cost"], c["name"])
     )
-    return "\n".join(_format_card_line(c, False, False) for c in sorted_rel)
+    return "\n".join(_format_card_line(c, False) for c in sorted_rel)
 
 
 def build_prompt_pack(
     goal: str,
     leader_class: str,
-    fmt: str,
     archetype: str,
-    prioritize_owned: bool,
     cards: list[dict[str, Any]],
     related_cards: list[dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     system_prompt = "\n".join(
         [
-            "You are a Grand Master Shadowverse: Worlds Beyond deck architect specializing in combo math and Rotation deckbuilding.",
+            "You are a Grand Master Shadowverse: Worlds Beyond Rotation deck architect specializing in synergistic deckbuilding (OTK combos, aggro, midrange, control) and exact gameplay math.",
             SVWB_RULES_PROMPT,
             "STRICT OUTPUT RULES:",
             "1. Return ONLY a single valid JSON object matching the schema below. No markdown fences.",
-            "2. Use ONLY card_id values from CARD POOL. NEVER put tokens, Crests, or Faiths from REFERENCED TOKENS/CRESTS/FAITHS into the decklist.",
-            "3. Total count MUST equal EXACTLY 40. Max 3 copies per card name (reprints share the limit).",
-            "4. Verify OTK lethal math step by step with exact PP, EP/SEP turns, Bonus PP distinction (never grants max PP), follower board space (max 5), and exact token/Crest/Faith effects.",
+            "2. Use ONLY card_id values from ROTATION CARD POOL. NEVER put tokens, Crests, or Faiths from REFERENCED TOKENS, CRESTS & FAITHS into the decklist.",
+            "3. Total count MUST equal EXACTLY 40 Rotation-legal cards. Max 3 copies per card name (reprints share the limit).",
+            "4. Verify win condition, combo/OTK lethal math, and key turn sequences step by step with exact PP, EP/SEP turns, Bonus PP distinction (never grants max PP), follower board space (max 5), and exact token/Crest/Faith effects.",
             "5. Output all text in English.",
-            'SCHEMA: {"deck_name":"string","archetype":"string","summary":"string","otk_line":["step 1","step 2"],"mulligan_guide":"string","substitutions":[{"missing_card_id":"string","replace_with_card_id":"string","reason":"string"}],"cards":[{"card_id":"string","count":3}]}',
+            'SCHEMA: {"deck_name":"string","archetype":"string","summary":"string","gameplan":["step 1","step 2"],"mulligan_guide":"string","cards":[{"card_id":"string","count":3}]}',
         ]
     )
 
-    pool_text = compact_pool_for_prompt(cards, prioritize_owned)
+    pool_text = compact_pool_for_prompt(cards)
     sections = [
         f"CLASS: {leader_class}",
-        f"FORMAT: {fmt}",
+        "FORMAT: Rotation",
         f"ARCHETYPE: {archetype}",
-        f"PRIORITIZE OWNED COPIES: {'YES' if prioritize_owned else 'NO'}",
         f"USER GOAL: {goal}",
         "",
-        f"CARD POOL ({len(cards)} legal non-token cards):",
+        f"ROTATION CARD POOL ({len(cards)} legal non-token cards):",
         pool_text,
     ]
 
@@ -249,9 +241,7 @@ async def _call_ollama(
 async def generate_deck_with_ai(
     goal: str,
     leader_class: str,
-    fmt: str,
     archetype: str,
-    prioritize_owned: bool,
     pool_cards: list[dict[str, Any]],
     all_cards_by_id: dict[str, dict[str, Any]],
     related_cards: list[dict[str, Any]] | None = None,
@@ -263,14 +253,14 @@ async def generate_deck_with_ai(
     model = (model_override or cfg["model"]).strip()
     base_url = cfg["base_url"]
 
-    pack = build_prompt_pack(
-        goal, leader_class, fmt, archetype, prioritize_owned, pool_cards, related_cards
-    )
+    pack = build_prompt_pack(goal, leader_class, archetype, pool_cards, related_cards)
     if provider == "prompt":
         return {
             "mode": "prompt",
             "provider": "prompt",
             "model": "prompt-export",
+            "pool_size": len(pool_cards),
+            "related_size": len(related_cards or []),
             "prompt_pack": pack,
         }
 
@@ -296,8 +286,8 @@ async def generate_deck_with_ai(
         proposal.get("cards", []),
         all_cards_by_id,
         leader_class,
-        fmt,
     )
+    gameplan = proposal.get("gameplan") or proposal.get("otk_line") or []
 
     return {
         "mode": "generated",
@@ -307,9 +297,8 @@ async def generate_deck_with_ai(
             "deck_name": proposal.get("deck_name", f"{leader_class} {archetype}"),
             "archetype": proposal.get("archetype", archetype),
             "summary": proposal.get("summary", ""),
-            "otk_line": proposal.get("otk_line", []),
+            "gameplan": gameplan,
             "mulligan_guide": proposal.get("mulligan_guide", ""),
-            "substitutions": proposal.get("substitutions", []),
             "cards": proposal.get("cards", []),
         },
         "validation": validation,

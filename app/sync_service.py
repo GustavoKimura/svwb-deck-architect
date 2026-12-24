@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 
 from app.config import CONFIG
-from app.database import get_conn, get_setting, utc_now
+from app.database import get_conn, utc_now
 from app.rules import (
     KNOWN_SET_NAMES,
     compute_rotation_set_ids,
@@ -720,19 +720,6 @@ def _extract_page_payload(
     )
 
 
-def _parse_rotation_override() -> list[int] | None:
-    raw = get_setting("rotation_set_ids_override", "").strip()
-    if not raw:
-        return None
-    ids: list[int] = []
-    for part in raw.split(","):
-        p = part.strip()
-        if p.isdigit():
-            val = int(p)
-            ids.append(val if val >= 10000 else 10000 + val)
-    return ids or None
-
-
 def save_normalized_cards(
     cards: list[dict[str, Any]], set_names: dict[int, str] | None = None
 ) -> dict[str, Any]:
@@ -743,65 +730,84 @@ def save_normalized_cards(
             if v:
                 merged_set_names[k] = v
 
-    override_ids = _parse_rotation_override()
     deduped: dict[str, dict[str, Any]] = {}
     for card in cards:
         deduped[card["card_id"]] = card
 
-    all_set_ids = sorted(
+    playable_set_ids = sorted(
         {
             c["card_set_id"]
             for c in deduped.values()
             if not c["is_token"] and c["card_set_id"] < 90000
         }
     )
-    fallback_rotation_ids = compute_rotation_set_ids(all_set_ids, override_ids)
+    fallback_rotation_ids = compute_rotation_set_ids(playable_set_ids)
 
+    rotation_playable_ids: set[str] = set()
     active_rotation_sets: set[int] = set()
     for card in deduped.values():
         if card["is_token"]:
-            is_rot = False
-        elif override_ids is not None:
-            is_rot = card["card_set_id"] in fallback_rotation_ids
-        elif card.get("is_include_rotation") is not None:
+            continue
+        if card.get("is_include_rotation") is not None:
             is_rot = bool(card["is_include_rotation"])
         else:
             is_rot = card["card_set_id"] in fallback_rotation_ids
-        card["_resolved_rotation"] = is_rot
-        if is_rot and not card["is_token"]:
+        if is_rot:
+            rotation_playable_ids.add(card["card_id"])
             active_rotation_sets.add(card["card_set_id"])
 
+    referenced_ids: set[str] = set()
+    queue = [
+        rid
+        for cid in rotation_playable_ids
+        for rid in deduped[cid].get("related_ids", [])
+    ]
+    visited: set[str] = set()
+    while queue:
+        rid = queue.pop(0)
+        if rid in visited:
+            continue
+        visited.add(rid)
+        target = deduped.get(rid)
+        if not target:
+            continue
+        if rid not in rotation_playable_ids:
+            referenced_ids.add(rid)
+            for nested in target.get("related_ids", []):
+                if nested not in visited:
+                    queue.append(nested)
+
+    kept_ids = rotation_playable_ids | referenced_ids
+    kept_cards = [deduped[cid] for cid in kept_ids]
+    if not rotation_playable_ids:
+        raise RuntimeError(
+            "Official endpoint responded, but 0 Rotation cards matched parser schema."
+        )
+
+    rotation_sets_summary: list[dict[str, Any]] = []
     with get_conn() as conn:
-        for sid in sorted({c["card_set_id"] for c in deduped.values()}):
+        conn.execute("DELETE FROM cards")
+        conn.execute("DELETE FROM sets")
+
+        for sid in sorted(active_rotation_sets):
             sname = merged_set_names.get(sid) or next(
                 (
                     c["card_set_name"]
-                    for c in deduped.values()
+                    for c in kept_cards
                     if c["card_set_id"] == sid and c["card_set_name"]
                 ),
                 f"Set {sid - 10000}",
             )
+            rotation_sets_summary.append({"set_id": sid, "name": sname})
             conn.execute(
-                "\n".join(
-                    [
-                        "INSERT INTO sets (set_id, name, is_basic, is_rotation)",
-                        "VALUES (?, ?, ?, ?)",
-                        "ON CONFLICT(set_id) DO UPDATE SET",
-                        "  name = excluded.name,",
-                        "  is_basic = excluded.is_basic,",
-                        "  is_rotation = excluded.is_rotation",
-                    ]
-                ),
-                (
-                    sid,
-                    sname,
-                    1 if sid == 10000 else 0,
-                    1 if sid in active_rotation_sets else 0,
-                ),
+                "INSERT INTO sets (set_id, name, is_basic, is_rotation) VALUES (?, ?, ?, 1)",
+                (sid, sname, 1 if sid == 10000 else 0),
             )
 
-        for card in deduped.values():
-            is_rot = 1 if card["_resolved_rotation"] else 0
+        for card in kept_cards:
+            is_playable_rot = card["card_id"] in rotation_playable_ids
+            is_tok = 0 if is_playable_rot else 1
+            is_rot = 1 if is_playable_rot else 0
             sname = merged_set_names.get(card["card_set_id"], card["card_set_name"])
             conn.execute(
                 "\n".join(
@@ -814,31 +820,6 @@ def save_normalized_cards(
                         "  banner_hash, banner_url,",
                         "  is_token, is_rotation, related_ids_json, updated_at",
                         ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        "ON CONFLICT(card_id) DO UPDATE SET",
-                        "  name = excluded.name,",
-                        "  card_class = excluded.card_class,",
-                        "  card_set_id = excluded.card_set_id,",
-                        "  card_set_name = excluded.card_set_name,",
-                        "  card_type = excluded.card_type,",
-                        "  rarity = excluded.rarity,",
-                        "  cost = excluded.cost,",
-                        "  atk = excluded.atk,",
-                        "  life = excluded.life,",
-                        "  traits_json = excluded.traits_json,",
-                        "  keywords_json = excluded.keywords_json,",
-                        "  skill_text = excluded.skill_text,",
-                        "  evo_skill_text = excluded.evo_skill_text,",
-                        "  flavor_text = excluded.flavor_text,",
-                        "  image_hash = excluded.image_hash,",
-                        "  evo_image_hash = excluded.evo_image_hash,",
-                        "  image_url = excluded.image_url,",
-                        "  evo_image_url = excluded.evo_image_url,",
-                        "  banner_hash = excluded.banner_hash,",
-                        "  banner_url = excluded.banner_url,",
-                        "  is_token = excluded.is_token,",
-                        "  is_rotation = excluded.is_rotation,",
-                        "  related_ids_json = excluded.related_ids_json,",
-                        "  updated_at = excluded.updated_at",
                     ]
                 ),
                 (
@@ -863,7 +844,7 @@ def save_normalized_cards(
                     card["evo_image_url"],
                     card["banner_hash"],
                     card["banner_url"],
-                    1 if card["is_token"] else 0,
+                    is_tok,
                     is_rot,
                     json.dumps(card["related_ids"], ensure_ascii=False),
                     now,
@@ -871,34 +852,15 @@ def save_normalized_cards(
             )
 
     return {
-        "saved_total": len(deduped),
-        "tokens": sum(1 for c in deduped.values() if c["is_token"]),
-        "playable": sum(1 for c in deduped.values() if not c["is_token"]),
+        "saved_total": len(kept_cards),
+        "playable": len(rotation_playable_ids),
+        "tokens": len(referenced_ids),
         "crests_and_faiths": sum(
-            1 for c in deduped.values() if c["card_type"] in ("Crest", "Faith")
+            1 for c in kept_cards if c["card_type"] in ("Crest", "Faith")
         ),
-        "banners_populated": sum(1 for c in deduped.values() if c["banner_url"]),
-        "rotation_set_ids": sorted(active_rotation_sets),
+        "rotation_sets": rotation_sets_summary,
         "updated_at": now,
     }
-
-
-def recompute_rotation_flags() -> list[int]:
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT DISTINCT card_set_id FROM cards WHERE is_token = 0 AND card_set_id < 90000"
-        ).fetchall()
-        all_set_ids = [int(r["card_set_id"]) for r in rows]
-        rotation_ids = compute_rotation_set_ids(all_set_ids, _parse_rotation_override())
-        conn.execute("UPDATE cards SET is_rotation = 0")
-        conn.execute("UPDATE sets SET is_rotation = 0")
-        for sid in rotation_ids:
-            conn.execute(
-                "UPDATE cards SET is_rotation = 1 WHERE card_set_id = ? AND is_token = 0",
-                (sid,),
-            )
-            conn.execute("UPDATE sets SET is_rotation = 1 WHERE set_id = ?", (sid,))
-    return sorted(rotation_ids)
 
 
 async def sync_from_official(
@@ -908,7 +870,7 @@ async def sync_from_official(
     headers = {
         "Lang": api_lang,
         "Accept": "application/json",
-        "User-Agent": "svwb-deck-architect/1.0",
+        "User-Agent": "svwb-deck-architect/2.0",
     }
     raw_records_by_id: dict[str, dict[str, Any]] = {}
     all_set_names: dict[int, str] = {}
@@ -916,7 +878,6 @@ async def sync_from_official(
     all_cards_meta: dict[str, dict[str, list[str]]] = {}
     all_specific_info: dict[str, dict[str, Any]] = {}
     all_specific_ids: set[str] = set()
-    first_payload_sample: dict[str, Any] | None = None
     offset = 0
     pages_fetched = 0
     official_count = 0
@@ -931,9 +892,6 @@ async def sync_from_official(
             resp = await client.get(OFFICIAL_CARDLIST_URL, params=params)
             resp.raise_for_status()
             payload = resp.json()
-
-            if first_payload_sample is None:
-                first_payload_sample = payload
 
             (
                 records,
@@ -990,49 +948,8 @@ async def sync_from_official(
 
             await asyncio.sleep(CONFIG.svwb_delay)
 
-    raw_records = list(raw_records_by_id.values())
-    spec_type_counts: dict[str, int] = {}
-    for spec in all_specific_info.values():
-        key = str(spec.get("specific_effect_type"))
-        spec_type_counts[key] = spec_type_counts.get(key, 0) + 1
-
-    playable_sample = next(
-        (
-            r
-            for r in raw_records
-            if isinstance(r.get("common"), dict) and not r["common"].get("is_token")
-        ),
-        raw_records[0] if raw_records else None,
-    )
-
-    CONFIG.raw_cards_path.write_text(
-        json.dumps(
-            {
-                "fetched_at": utc_now(),
-                "api_lang": api_lang,
-                "image_lang": img_lang,
-                "official_count": official_count,
-                "pages_fetched": pages_fetched,
-                "raw_count": len(raw_records),
-                "specific_effect_info_count": len(all_specific_info),
-                "specific_effect_types": spec_type_counts,
-                "tribe_names": all_tribe_names,
-                "card_set_names": all_set_names,
-                "first_payload_keys": (
-                    list(first_payload_sample.keys())
-                    if isinstance(first_payload_sample, dict)
-                    else []
-                ),
-                "sample_record": playable_sample,
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
     normalized_by_id: dict[str, dict[str, Any]] = {}
-    for rec in raw_records:
+    for rec in raw_records_by_id.values():
         item = _normalize_record(
             rec,
             all_set_names,
@@ -1052,52 +969,9 @@ async def sync_from_official(
         all_set_names,
     )
 
-    if not normalized_by_id:
-        raise RuntimeError(
-            "Official endpoint responded, but 0 cards matched parser schema. Inspect /api/cards/diagnostics."
-        )
-
     result = save_normalized_cards(list(normalized_by_id.values()), all_set_names)
     result["api_lang"] = api_lang
     result["image_lang"] = img_lang
     result["official_count"] = official_count
     result["pages_fetched"] = pages_fetched
-    result["raw_records"] = len(raw_records)
-    result["synthesized_specific_effects"] = len(normalized_by_id) - len(raw_records)
-    result["specific_effect_types"] = spec_type_counts
     return result
-
-
-def import_cards_payload(payload: Any) -> dict[str, Any]:
-    _, img_lang = resolve_langs(CONFIG.svwb_lang)
-    records, _, set_names, tribe_names, cards_meta, specific_info, _ = (
-        _extract_page_payload(payload)
-    )
-    all_specific_ids = set(specific_info.keys())
-    for meta in cards_meta.values():
-        all_specific_ids.update(meta["specific"])
-
-    normalized_by_id: dict[str, dict[str, Any]] = {}
-    for rec in records:
-        item = _normalize_record(
-            rec,
-            set_names,
-            tribe_names,
-            cards_meta,
-            specific_info,
-            all_specific_ids,
-            img_lang,
-        )
-        if item:
-            normalized_by_id[item["card_id"]] = item
-
-    _synthesize_missing_specific_effects(
-        normalized_by_id,
-        cards_meta,
-        specific_info,
-        set_names,
-    )
-
-    if not normalized_by_id:
-        raise ValueError("No valid card records found in JSON payload")
-    return save_normalized_cards(list(normalized_by_id.values()), set_names)

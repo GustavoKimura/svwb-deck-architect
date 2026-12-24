@@ -19,20 +19,6 @@ CARD_TYPES = ["Follower", "Spell", "Amulet", "Crest", "Faith"]
 
 RARITIES = ["Bronze", "Silver", "Gold", "Legendary"]
 
-VIAL_CRAFT_COST = {
-    "Bronze": 50,
-    "Silver": 90,
-    "Gold": 750,
-    "Legendary": 3500,
-}
-
-VIAL_LIQUEFY_VALUE = {
-    "Bronze": 10,
-    "Silver": 20,
-    "Gold": 200,
-    "Legendary": 1200,
-}
-
 KNOWN_KEYWORDS = [
     "Fanfare",
     "Last Words",
@@ -96,8 +82,8 @@ ROTATION_WINDOW_SIZE = 6
 
 SVWB_RULES_PROMPT = "\n".join(
     [
-        "GAME: Shadowverse: Worlds Beyond (Global).",
-        "DECK RULES: Exactly 40 cards. Max 3 copies per card name. Class cards + Neutral only. Tokens cannot be included in decklists.",
+        "GAME: Shadowverse: Worlds Beyond (Global) - Rotation Format Only.",
+        "DECK RULES: Exactly 40 Rotation-legal cards. Max 3 copies per card name. Class cards + Neutral only. Tokens, Crests, and Faiths cannot be included in decklists.",
         "LEADER & ZONES: Starting Defense 20. Hand max 9 (overdraw destroys cards). Field max 5 (Followers + Amulets). Leader Area max 5 combined Crests + Faiths.",
         "RESOURCES: Both players draw 1 card on Turn 1 (after 4-card opening hand and single redraw mulligan). Max PP rises +1 per turn up to 10.",
         "BONUS PLAY POINT: Player 2 gets a +1 temporary PP button usable up to twice (once before Turn 6; refreshes at start of Turn 6). It does NOT increase max PP.",
@@ -107,7 +93,6 @@ SVWB_RULES_PROMPT = "\n".join(
         "COMBAT NOTES: Ward is overridden if the same follower has Ambush or Intimidate. Bane triggers even at 0 damage. Aura blocks manual enemy targeting, not random/AoE effects. Banish removes without Shadows or Last Words. Transform neither leaves the field nor triggers Last Words.",
         "TURN CAP & SIMULTANEOUS LETHAL: Simultaneous 0 Defense results in active turn player loss. 40th turn of Player 2 ending results in both players losing.",
         "KEY MECHANICS: Spellboost triggers on Spell cast. Earth Sigil and Clue stack by banishing older copies and summing counts; reducing Clue to 0 via Engage destroys it. Skybound Art >= 10, Super Skybound Art >= 15 (turn number + allied evolves while in hand). Reanimate(X) summons highest base-cost <= X destroyed follower with Departed trait.",
-        "CRAFTING COSTS (VIALS): Bronze 50, Silver 90, Gold 750, Legendary 3500. Only 4th+ copies can be liquefied.",
     ]
 )
 
@@ -133,13 +118,7 @@ def extract_keywords(text: str) -> list[str]:
     return found
 
 
-def compute_rotation_set_ids(
-    set_ids: list[int], override_ids: list[int] | None = None
-) -> set[int]:
-    if override_ids:
-        result = set(override_ids)
-        result.add(10000)
-        return result
+def compute_rotation_set_ids(set_ids: list[int]) -> set[int]:
     non_basic = sorted({sid for sid in set_ids if sid != 10000 and sid < 90000})
     active = set(non_basic[-ROTATION_WINDOW_SIZE:])
     active.add(10000)
@@ -150,14 +129,10 @@ def validate_deck(
     entries: list[dict[str, Any]],
     cards_by_id: dict[str, dict[str, Any]],
     leader_class: str,
-    fmt: str = "rotation",
 ) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
     total_cards = 0
-    missing_vials = 0
-    missing_count = 0
-    total_craft_vials = 0
     name_counts: dict[str, int] = {}
     curve: dict[str, int] = {str(i): 0 for i in range(0, 10)}
     curve["10+"] = 0
@@ -168,6 +143,7 @@ def validate_deck(
     if leader_class not in PLAYABLE_CLASSES:
         errors.append(f"Invalid leader class: {leader_class}")
 
+    merged_counts: dict[str, int] = {}
     for raw in entries:
         card_id = str(raw.get("card_id", "")).strip()
         try:
@@ -175,13 +151,14 @@ def validate_deck(
         except (TypeError, ValueError):
             errors.append(f"Invalid count for card_id {card_id}")
             continue
-
         if count <= 0:
             continue
+        merged_counts[card_id] = merged_counts.get(card_id, 0) + count
 
+    for card_id, count in merged_counts.items():
         card = cards_by_id.get(card_id)
         if not card:
-            errors.append(f"Unknown card_id: {card_id}")
+            errors.append(f"Unknown or non-Rotation card_id: {card_id}")
             continue
 
         if card.get("is_token"):
@@ -192,7 +169,7 @@ def validate_deck(
                 f"Class mismatch: {card['name']} ({card['card_class']}) cannot enter {leader_class}"
             )
 
-        if fmt.lower() == "rotation" and not card.get("is_rotation"):
+        if not card.get("is_rotation"):
             errors.append(f"Out of Rotation: {card['name']} ({card['card_set_name']})")
 
         total_cards += count
@@ -213,24 +190,10 @@ def validate_deck(
         rarity = card["rarity"]
         rarity_counts[rarity] = rarity_counts.get(rarity, 0) + count
 
-        craft_each = (
-            VIAL_CRAFT_COST.get(rarity, 0) if card["card_set_id"] != 10000 else 0
-        )
-        total_craft_vials += craft_each * count
-
-        owned = int(card.get("owned", 0))
-        deficit = 0 if card["card_set_id"] == 10000 else max(0, count - owned)
-        if deficit > 0:
-            missing_count += deficit
-            missing_vials += deficit * craft_each
-
         enriched_entries.append(
             {
                 "card_id": card_id,
                 "count": count,
-                "owned": owned,
-                "missing": deficit,
-                "craft_cost_missing": deficit * craft_each,
                 "card": card,
             }
         )
@@ -238,7 +201,7 @@ def validate_deck(
     if total_cards != 40:
         errors.append(f"Deck must contain exactly 40 cards (currently {total_cards})")
 
-    if fmt.lower() == "rotation" and type_counts.get("Follower", 0) < 6:
+    if total_cards == 40 and type_counts.get("Follower", 0) < 6:
         warnings.append(
             "Low follower count may weaken board control before combo turns"
         )
@@ -252,15 +215,12 @@ def validate_deck(
         "valid": len(deduped_errors) == 0,
         "total_cards": total_cards,
         "leader_class": leader_class,
-        "format": fmt.lower(),
+        "format": "rotation",
         "errors": deduped_errors,
         "warnings": deduped_warnings,
         "curve": curve,
         "type_counts": type_counts,
         "rarity_counts": rarity_counts,
-        "missing_cards": missing_count,
-        "missing_vials": missing_vials,
-        "total_craft_vials": total_craft_vials,
         "entries": enriched_entries,
     }
 

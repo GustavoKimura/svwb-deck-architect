@@ -5,3 +5,6 @@ __pycache__/
 data/
 *.db
 *.db-journal
+project-dumper.ps1
+project_content.txt
+project_structure.txt

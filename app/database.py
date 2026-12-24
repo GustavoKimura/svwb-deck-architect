@@ -33,11 +33,12 @@ def init_db() -> None:
         conn.executescript(
             "\n".join(
                 [
+                    "DROP TABLE IF EXISTS collection;",
                     "CREATE TABLE IF NOT EXISTS sets (",
                     "  set_id INTEGER PRIMARY KEY,",
                     "  name TEXT NOT NULL,",
                     "  is_basic INTEGER NOT NULL DEFAULT 0,",
-                    "  is_rotation INTEGER NOT NULL DEFAULT 0",
+                    "  is_rotation INTEGER NOT NULL DEFAULT 1",
                     ");",
                     "CREATE TABLE IF NOT EXISTS cards (",
                     "  card_id TEXT PRIMARY KEY,",
@@ -62,7 +63,7 @@ def init_db() -> None:
                     "  banner_hash TEXT NOT NULL DEFAULT '',",
                     "  banner_url TEXT NOT NULL DEFAULT '',",
                     "  is_token INTEGER NOT NULL DEFAULT 0,",
-                    "  is_rotation INTEGER NOT NULL DEFAULT 0,",
+                    "  is_rotation INTEGER NOT NULL DEFAULT 1,",
                     "  related_ids_json TEXT NOT NULL DEFAULT '[]',",
                     "  updated_at TEXT NOT NULL",
                     ");",
@@ -70,11 +71,6 @@ def init_db() -> None:
                     "CREATE INDEX IF NOT EXISTS idx_cards_set ON cards(card_set_id);",
                     "CREATE INDEX IF NOT EXISTS idx_cards_cost ON cards(cost);",
                     "CREATE INDEX IF NOT EXISTS idx_cards_rotation ON cards(is_rotation);",
-                    "CREATE TABLE IF NOT EXISTS collection (",
-                    "  card_id TEXT PRIMARY KEY,",
-                    "  count INTEGER NOT NULL CHECK(count >= 0 AND count <= 3),",
-                    "  updated_at TEXT NOT NULL",
-                    ");",
                     "CREATE TABLE IF NOT EXISTS decks (",
                     "  id INTEGER PRIMARY KEY AUTOINCREMENT,",
                     "  name TEXT NOT NULL,",
@@ -105,9 +101,11 @@ def init_db() -> None:
             conn.execute(
                 "ALTER TABLE cards ADD COLUMN banner_url TEXT NOT NULL DEFAULT ''"
             )
+        conn.execute("DELETE FROM settings WHERE key = 'rotation_set_ids_override'")
+        conn.execute("UPDATE decks SET format = 'rotation' WHERE format != 'rotation'")
 
 
-def deserialize_card(row: sqlite3.Row, owned_count: int = 0) -> dict[str, Any]:
+def deserialize_card(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "card_id": row["card_id"],
         "name": row["name"],
@@ -133,7 +131,6 @@ def deserialize_card(row: sqlite3.Row, owned_count: int = 0) -> dict[str, Any]:
         "is_token": bool(row["is_token"]),
         "is_rotation": bool(row["is_rotation"]),
         "related_ids": json.loads(row["related_ids_json"]),
-        "owned": owned_count,
         "updated_at": row["updated_at"],
     }
 
@@ -152,9 +149,3 @@ def set_setting(key: str, value: str) -> None:
             "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, value),
         )
-
-
-def get_all_settings() -> dict[str, str]:
-    with get_conn() as conn:
-        rows = conn.execute("SELECT key, value FROM settings").fetchall()
-        return {row["key"]: row["value"] for row in rows}
