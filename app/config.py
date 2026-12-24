@@ -14,7 +14,7 @@ load_dotenv(BASE_DIR / ".env")
 class Config:
     host: str = os.getenv("APP_HOST", "127.0.0.1")
     port: int = int(os.getenv("APP_PORT", "8000"))
-    db_path: Path = DATA_DIR / "svwb.db"
+    db_path: Path = DATA_DIR / "runecraft_architect.db"
     svwb_lang: str = os.getenv("SVWB_LANG", "en")
     svwb_delay: float = float(os.getenv("SVWB_REQUEST_DELAY", "0.35"))
     default_ai_provider: str = os.getenv("AI_PROVIDER", "prompt").strip().lower()

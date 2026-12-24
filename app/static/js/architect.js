@@ -1,0 +1,246 @@
+import { api } from "./api.js";
+import { setActiveDeck, state } from "./state.js";
+import { esc, renderCardThumb, renderCurve, toast, withButtonLoading } from "./ui.js";
+
+let activeGenTimer = null;
+
+function setBlueprintButtons(enabled) {
+    document.getElementById("btn-load-ai-deck").disabled = !enabled;
+    document.getElementById("btn-ai-save-deck").disabled = !enabled;
+}
+
+export function syncProviderControls() {
+    const provider = document.getElementById("ai-provider").value;
+    const primaryBtn = document.getElementById("btn-ai-generate");
+    const secondaryBtn = document.getElementById("btn-ai-prompt-pack");
+    if (provider === "prompt") {
+        primaryBtn.textContent = "Generate & Copy Prompt Pack";
+        secondaryBtn.hidden = true;
+    } else {
+        primaryBtn.textContent = "Generate Deck with AI";
+        secondaryBtn.hidden = false;
+    }
+}
+
+function renderPromptPackPreview(poolSize, relatedSize, combinedText) {
+    state.lastPromptText = combinedText;
+    const out = document.getElementById("ai-output");
+    out.classList.remove("empty-state");
+    out.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <span class="badge ok">Runecraft Rotation Prompt Pack (${poolSize} legal cards + ${relatedSize} linked Tokens/Crests/Faiths)</span>
+      <button class="btn btn-primary btn-xs" data-copy-prompt="1">Copy Prompt Pack</button>
+    </div>
+    <pre class="code-box mono">${esc(combinedText)}</pre>
+  `;
+}
+
+function renderBlueprintPreview(sourceLabel, proposal, validation) {
+    const out = document.getElementById("ai-output");
+    out.classList.remove("empty-state");
+    const gameplan = proposal.gameplan || [];
+    const lineHtml = Array.isArray(gameplan)
+        ? `<ol>${gameplan.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>`
+        : `<p style="white-space:pre-line">${esc(gameplan || "")}</p>`;
+    const statusHtml = validation.valid
+        ? `<span class="badge ok">40/40 Rotation Legal</span>`
+        : `<div class="validation-box invalid"><strong>Validation Issues (${validation.total_cards}/40)</strong><ul>${validation.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>`;
+
+    const deckGridHtml = validation.entries
+        .map(
+            (e) => `
+        <div class="blueprint-card-row rarity-${esc(e.card.rarity)}" data-detail-id="${esc(e.card_id)}">
+          <span class="dock-cost">${e.card.cost}</span>
+          ${renderCardThumb(e.card)}
+          <span class="dock-row-name">${esc(e.card.name)}</span>
+          <span class="badge mono">${e.count}x</span>
+        </div>
+      `
+        )
+        .join("");
+
+    out.innerHTML = `
+    <div class="blueprint-head">
+      <div>
+        <h3>${esc(proposal.deck_name)}</h3>
+        <div class="muted" style="font-size:12px;">Runecraft &middot; ${esc(proposal.archetype || "Rotation")} &middot; ${esc(sourceLabel)}</div>
+      </div>
+      ${validation.valid ? statusHtml : ""}
+    </div>
+    ${validation.valid ? "" : statusHtml}
+    <div class="mini-curve" id="blueprint-curve"></div>
+    ${proposal.summary ? `<div class="blueprint-block"><h4>Overview</h4><p>${esc(proposal.summary)}</p></div>` : ""}
+    <div class="blueprint-block"><h4>Gameplan &amp; Lethal Line</h4>${lineHtml}</div>
+    ${proposal.mulligan_guide ? `<div class="blueprint-block"><h4>Mulligan Guide</h4><p class="muted">${esc(proposal.mulligan_guide)}</p></div>` : ""}
+    <div class="blueprint-block">
+      <h4>Decklist (${validation.total_cards} Cards &middot; Click any card to inspect)</h4>
+      <div class="blueprint-deck-grid">${deckGridHtml}</div>
+    </div>
+  `;
+
+    renderCurve(document.getElementById("blueprint-curve"), validation.curve);
+}
+
+function showAiLoading(provider, model) {
+    clearInterval(activeGenTimer);
+    const out = document.getElementById("ai-output");
+    out.classList.remove("empty-state");
+    out.innerHTML = `
+    <div class="loading-box">
+      <div class="inline-spinner"></div>
+      <div>
+        <strong>Architecting Runecraft Rotation deck...</strong>
+        <div class="muted" style="font-size:12px;margin-top:3px;">Provider: ${esc(provider)}${model ? ` (${esc(model)})` : ""} &middot; <span class="mono" id="ai-gen-timer">Elapsed: 0s</span></div>
+      </div>
+    </div>
+  `;
+    const started = Date.now();
+    activeGenTimer = setInterval(() => {
+        const el = document.getElementById("ai-gen-timer");
+        if (el) el.textContent = `Elapsed: ${Math.floor((Date.now() - started) / 1000)}s`;
+    }, 1000);
+}
+
+async function runArchitect(forcePromptOnly, triggerBtn) {
+    const goal = document.getElementById("ai-goal").value.trim();
+    if (!goal) {
+        toast("Enter a strategy goal first.", "error");
+        return;
+    }
+
+    const provider = forcePromptOnly ? "prompt" : document.getElementById("ai-provider").value;
+    const model = document.getElementById("ai-model").value.trim() || null;
+    const payload = {
+        goal,
+        archetype: document.getElementById("ai-archetype").value.trim() || "Runecraft Rotation",
+        provider,
+        model,
+    };
+
+    const label = provider === "prompt" ? "Building Prompt..." : "Generating...";
+    await withButtonLoading(triggerBtn, label, async () => {
+        setBlueprintButtons(false);
+        showAiLoading(provider, model);
+        try {
+            if (forcePromptOnly || provider === "prompt") {
+                const res = await api.buildPromptPack(payload);
+                await navigator.clipboard.writeText(res.prompt_pack.combined).catch(() => { });
+                renderPromptPackPreview(res.pool_size, res.related_size, res.prompt_pack.combined);
+                toast("Runecraft Rotation Prompt Pack copied to clipboard.", "success");
+                return;
+            }
+
+            const res = await api.generateAiDeck(payload);
+            state.lastAiProposal = { ...res.proposal, savedDeckId: null };
+            setBlueprintButtons(true);
+            renderBlueprintPreview(`${res.provider} / ${res.model}`, state.lastAiProposal, res.validation);
+            if (res.validation.valid) toast("40/40 Runecraft Rotation blueprint generated.", "success");
+            else toast("Blueprint generated with validation issues.", "error");
+        } catch (err) {
+            document.getElementById("ai-output").innerHTML = `<div class="validation-box invalid">${esc(err.message)}</div>`;
+            toast(err.message, "error");
+        } finally {
+            clearInterval(activeGenTimer);
+        }
+    });
+}
+
+async function importExternalJson(triggerBtn) {
+    const raw = document.getElementById("ai-import-json").value.trim();
+    if (!raw) {
+        toast("Paste an AI JSON response first.", "error");
+        return;
+    }
+
+    await withButtonLoading(triggerBtn, "Validating...", async () => {
+        try {
+            const res = await api.importDeck(raw);
+            state.lastAiProposal = {
+                deck_name: res.deck_name || "Runecraft Rotation Deck",
+                archetype: res.archetype || "",
+                summary: res.summary || "",
+                mulligan_guide: res.mulligan_guide || "",
+                notes: res.notes || "",
+                gameplan: res.gameplan || [],
+                cards: res.cards || [],
+                savedDeckId: null,
+            };
+            setBlueprintButtons(true);
+            renderBlueprintPreview("External AI JSON", state.lastAiProposal, res.validation);
+            if (res.validation.valid) toast("External JSON validated (40/40 Rotation).", "success");
+            else toast("External JSON loaded with validation issues.", "error");
+        } catch (err) {
+            const out = document.getElementById("ai-output");
+            out.classList.remove("empty-state");
+            out.innerHTML = `<div class="validation-box invalid">${esc(err.message)}</div>`;
+            toast(err.message, "error");
+        }
+    });
+}
+
+export function bindArchitectEvents({ onDeckSaved, onOpenInStudio }) {
+    document.getElementById("ai-provider").addEventListener("change", syncProviderControls);
+
+    document.getElementById("ai-presets").addEventListener("click", (e) => {
+        const chip = e.target.closest(".chip");
+        if (!chip) return;
+        document.querySelectorAll("#ai-presets .chip").forEach((c) => c.classList.toggle("active", c === chip));
+        document.getElementById("ai-archetype").value = chip.dataset.archetype;
+        document.getElementById("ai-goal").value = chip.dataset.goal;
+    });
+
+    document.getElementById("btn-ai-generate").addEventListener("click", (e) => {
+        runArchitect(false, e.currentTarget);
+    });
+
+    document.getElementById("btn-ai-prompt-pack").addEventListener("click", (e) => {
+        runArchitect(true, e.currentTarget);
+    });
+
+    document.getElementById("btn-ai-import-json").addEventListener("click", (e) => {
+        importExternalJson(e.currentTarget);
+    });
+
+    document.getElementById("btn-ai-clear-json").addEventListener("click", () => {
+        document.getElementById("ai-import-json").value = "";
+    });
+
+    document.getElementById("btn-ai-save-deck").addEventListener("click", async (e) => {
+        if (!state.lastAiProposal) return;
+        await withButtonLoading(e.currentTarget, "Saving...", async () => {
+            const p = state.lastAiProposal;
+            const cleanCards = (p.cards || [])
+                .map((c) => ({ card_id: String(c.card_id), count: Number(c.count || 0) }))
+                .filter((c) => c.card_id && c.count > 0);
+            const saved = await api.createDeck({
+                name: p.deck_name || "Runecraft Rotation Deck",
+                archetype: p.archetype || "",
+                notes: p.notes || p.summary || "",
+                gameplan: Array.isArray(p.gameplan) ? p.gameplan.join("\n\n") : String(p.gameplan || ""),
+                cards: cleanCards,
+            });
+            state.lastAiProposal.savedDeckId = saved.id;
+            setActiveDeck(saved, false);
+            toast(`Saved deck: ${saved.name}`, "success");
+            await onDeckSaved();
+        });
+    });
+
+    document.getElementById("btn-load-ai-deck").addEventListener("click", () => {
+        if (!state.lastAiProposal) return;
+        const p = state.lastAiProposal;
+        setActiveDeck(
+            {
+                id: p.savedDeckId || null,
+                name: p.deck_name || "Runecraft Rotation Deck",
+                archetype: p.archetype || "",
+                notes: p.notes || p.summary || "",
+                gameplan: Array.isArray(p.gameplan) ? p.gameplan.join("\n\n") : String(p.gameplan || ""),
+                cards: p.cards || [],
+            },
+            !p.savedDeckId
+        );
+        onOpenInStudio();
+        toast("Blueprint opened in Deck Studio.", "success");
+    });
+}
