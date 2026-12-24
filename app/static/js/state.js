@@ -23,6 +23,7 @@ export function createDefaultFilters() {
 export const state = {
     activeTab: "ai",
     activeUtility: "picker",
+    aiMode: "new",
     meta: null,
     health: null,
     savedDecks: [],
@@ -36,8 +37,8 @@ export const state = {
     pickerPage: 1,
     pickerLimit: 24,
     otkGroups: [
-        { label: "Combo Finisher", copies: 3, min_needed: 1 },
-        { label: "Enabler Spell", copies: 3, min_needed: 1 },
+        { label: "Tetra & Ladica, Forest BFFs", copies: 3, min_needed: 1, keep_in_mulligan: true },
+        { label: "Gabriel, Charitable Angel", copies: 2, min_needed: 1, keep_in_mulligan: false },
     ],
     lastAiProposal: null,
     lastPromptText: "",

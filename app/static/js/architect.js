@@ -11,16 +11,33 @@ const PROVIDER_PLACEHOLDERS = {
 
 let activeGenTimer = null;
 
-function setBlueprintButtons(enabled) {
+export function refreshAiBlueprintSaveButton() {
     const saveBtn = document.getElementById("btn-ai-save-deck");
     const loadBtn = document.getElementById("btn-load-ai-deck");
+    const enabled = Boolean(state.lastAiProposal);
     saveBtn.disabled = !enabled;
     loadBtn.disabled = !enabled;
-    if (enabled && state.lastAiProposal?.savedDeckId) {
-        saveBtn.textContent = "Update Saved Deck";
-    } else {
-        saveBtn.textContent = "Save Deck";
+    saveBtn.textContent = enabled && state.lastAiProposal?.savedDeckId ? "Update Saved Deck" : "Save Deck";
+}
+
+export function syncArchitectActiveDeckBanner() {
+    const banner = document.getElementById("ai-active-deck-banner");
+    if (!banner) return;
+    if (state.aiMode !== "optimize") {
+        banner.hidden = true;
+        return;
     }
+    banner.hidden = false;
+    const total = state.activeValidation?.total_cards || 0;
+    if (!state.activeDeck.cards.length) {
+        banner.className = "ai-deck-banner empty";
+        banner.innerHTML = `No active deck loaded in <strong>Deck Studio</strong>. Open or build a deck first to include it in the optimization prompt.`;
+        return;
+    }
+    const name = state.activeDeck.name.trim() || "Untitled Draft";
+    const avg = state.activeValidation?.avg_cost ?? 0;
+    banner.className = "ai-deck-banner";
+    banner.innerHTML = `<strong>Auditing Active Deck:</strong> ${esc(name)} <span class="mono">(${total}/40 &middot; Avg ${avg} PP)</span> — full list and role telemetry will be injected automatically.`;
 }
 
 export function syncProviderControls() {
@@ -29,13 +46,16 @@ export function syncProviderControls() {
     const secondaryBtn = document.getElementById("btn-ai-prompt-pack");
     const modelField = document.getElementById("ai-model-field");
     const modelInput = document.getElementById("ai-model");
+    const isOptimize = state.aiMode === "optimize";
 
     if (provider === "prompt") {
-        primaryBtn.textContent = "Generate & Copy Prompt Pack";
+        primaryBtn.textContent = isOptimize
+            ? "Generate & Copy Optimization Prompt"
+            : "Generate & Copy Prompt Pack";
         secondaryBtn.hidden = true;
         modelField.hidden = true;
     } else {
-        primaryBtn.textContent = "Generate Deck with AI";
+        primaryBtn.textContent = isOptimize ? "Optimize Deck with AI" : "Generate Deck with AI";
         secondaryBtn.hidden = false;
         modelField.hidden = false;
         if (modelInput.value.trim() === "prompt-export") {
@@ -45,13 +65,14 @@ export function syncProviderControls() {
     }
 }
 
-function renderPromptPackPreview(poolSize, relatedSize, combinedText) {
+function renderPromptPackPreview(poolSize, relatedSize, includedDeck, combinedText) {
     state.lastPromptText = combinedText;
     const out = document.getElementById("ai-output");
     out.classList.remove("empty-state");
+    const deckTag = includedDeck ? " + Active Deck Audit" : "";
     out.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-      <span class="badge ok">Runecraft Rotation Prompt Pack (${poolSize} legal cards + ${relatedSize} linked Tokens/Crests/Faiths)</span>
+      <span class="badge ok">Rotation Prompt Pack (${poolSize} legal + ${relatedSize} refs${deckTag})</span>
       <button class="btn btn-primary btn-xs" data-copy-prompt="1">Copy Prompt Pack</button>
     </div>
     <pre class="code-box mono">${esc(combinedText)}</pre>
@@ -86,7 +107,7 @@ function renderBlueprintPreview(sourceLabel, proposal, validation) {
     <div class="blueprint-head">
       <div>
         <h3>${esc(proposal.deck_name)}</h3>
-        <div class="muted" style="font-size:12px;">Runecraft &middot; ${esc(proposal.archetype || "Rotation")} &middot; ${esc(sourceLabel)}</div>
+        <div class="muted" style="font-size:12px;">Runecraft &middot; ${esc(proposal.archetype || "Rotation")} &middot; ${esc(sourceLabel)} &middot; Avg ${validation.avg_cost} PP</div>
       </div>
       ${validation.valid ? statusHtml : ""}
     </div>
@@ -131,6 +152,15 @@ async function runArchitect(forcePromptOnly, triggerBtn) {
         return;
     }
 
+    const isOptimize = state.aiMode === "optimize";
+    const cleanDeck = state.activeDeck.cards
+        .map((c) => ({ card_id: String(c.card_id), count: Number(c.count || 0) }))
+        .filter((c) => c.card_id && c.count > 0);
+    if (isOptimize && !cleanDeck.length) {
+        toast("Open or build an active deck in Deck Studio first.", "error");
+        return;
+    }
+
     const provider = forcePromptOnly ? "prompt" : document.getElementById("ai-provider").value;
     const rawModel = document.getElementById("ai-model").value.trim();
     const model = provider === "prompt" || rawModel === "prompt-export" ? null : rawModel || null;
@@ -139,24 +169,32 @@ async function runArchitect(forcePromptOnly, triggerBtn) {
         archetype: document.getElementById("ai-archetype").value.trim() || "Runecraft Rotation",
         provider,
         model,
+        current_deck: isOptimize ? cleanDeck : null,
+        current_deck_name: isOptimize ? state.activeDeck.name : "",
     };
 
     const label = provider === "prompt" ? "Building Prompt..." : "Generating...";
     await withButtonLoading(triggerBtn, label, async () => {
-        setBlueprintButtons(false);
+        document.getElementById("btn-ai-save-deck").disabled = true;
+        document.getElementById("btn-load-ai-deck").disabled = true;
         showAiLoading(provider, model);
         try {
             if (forcePromptOnly || provider === "prompt") {
                 const res = await api.buildPromptPack(payload);
                 await navigator.clipboard.writeText(res.prompt_pack.combined).catch(() => { });
-                renderPromptPackPreview(res.pool_size, res.related_size, res.prompt_pack.combined);
+                renderPromptPackPreview(
+                    res.pool_size,
+                    res.related_size,
+                    res.included_deck,
+                    res.prompt_pack.combined
+                );
                 toast("Runecraft Rotation Prompt Pack copied to clipboard.", "success");
                 return;
             }
 
             const res = await api.generateAiDeck(payload);
             state.lastAiProposal = { ...res.proposal, savedDeckId: null };
-            setBlueprintButtons(true);
+            refreshAiBlueprintSaveButton();
             renderBlueprintPreview(`${res.provider} / ${res.model}`, state.lastAiProposal, res.validation);
             if (res.validation.valid) toast("40/40 Runecraft Rotation blueprint generated.", "success");
             else toast("Blueprint generated with validation issues.", "error");
@@ -189,7 +227,7 @@ async function importExternalJson(triggerBtn) {
                 cards: res.cards || [],
                 savedDeckId: null,
             };
-            setBlueprintButtons(true);
+            refreshAiBlueprintSaveButton();
             renderBlueprintPreview("External AI JSON", state.lastAiProposal, res.validation);
             if (res.validation.valid) toast("External JSON validated (40/40 Rotation).", "success");
             else toast("External JSON loaded with validation issues.", "error");
@@ -205,12 +243,30 @@ async function importExternalJson(triggerBtn) {
 export function bindArchitectEvents({ onDeckSaved, onOpenInStudio }) {
     document.getElementById("ai-provider").addEventListener("change", syncProviderControls);
 
+    document.getElementById("ai-mode-tabs").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-ai-mode]");
+        if (!btn) return;
+        state.aiMode = btn.dataset.aiMode;
+        document.querySelectorAll("#ai-mode-tabs [data-ai-mode]").forEach((b) => {
+            b.classList.toggle("active", b === btn);
+        });
+        if (state.aiMode === "optimize" && state.activeDeck.archetype) {
+            document.getElementById("ai-archetype").value = state.activeDeck.archetype;
+        }
+        syncArchitectActiveDeckBanner();
+        syncProviderControls();
+    });
+
     document.getElementById("ai-presets").addEventListener("click", (e) => {
         const chip = e.target.closest(".chip");
         if (!chip) return;
         document.querySelectorAll("#ai-presets .chip").forEach((c) => c.classList.toggle("active", c === chip));
         document.getElementById("ai-archetype").value = chip.dataset.archetype;
         document.getElementById("ai-goal").value = chip.dataset.goal;
+    });
+
+    document.getElementById("ai-goal").addEventListener("input", () => {
+        document.querySelectorAll("#ai-presets .chip").forEach((c) => c.classList.remove("active"));
     });
 
     document.getElementById("btn-ai-generate").addEventListener("click", (e) => {
@@ -242,15 +298,17 @@ export function bindArchitectEvents({ onDeckSaved, onOpenInStudio }) {
                     .map((c) => ({ card_id: String(c.card_id), count: Number(c.count || 0) }))
                     .filter((c) => c.card_id && c.count > 0),
             };
-            const saved = p.savedDeckId
+            const wasSaved = Boolean(p.savedDeckId);
+            const saved = wasSaved
                 ? await api.updateDeck(p.savedDeckId, payload)
                 : await api.createDeck(payload);
             state.lastAiProposal.savedDeckId = saved.id;
             setActiveDeck(saved, false);
-            toast(p.savedDeckId ? `Updated deck: ${saved.name}` : `Saved deck: ${saved.name}`, "success");
+            toast(wasSaved ? `Updated deck: ${saved.name}` : `Saved deck: ${saved.name}`, "success");
             await onDeckSaved();
         });
-        setBlueprintButtons(true);
+        refreshAiBlueprintSaveButton();
+        syncArchitectActiveDeckBanner();
     });
 
     document.getElementById("btn-load-ai-deck").addEventListener("click", () => {

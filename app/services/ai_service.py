@@ -59,6 +59,7 @@ async def generate_deck_with_ai(
     related_cards: list[dict[str, Any]] | None = None,
     provider_override: str | None = None,
     model_override: str | None = None,
+    current_deck_summary: str = "",
 ) -> dict[str, Any]:
     cfg = resolve_ai_config()
     provider = (provider_override or cfg["provider"]).strip().lower()
@@ -72,7 +73,13 @@ async def generate_deck_with_ai(
     )
     base_url = cfg["base_url"]
 
-    pack = build_prompt_pack(goal, archetype, pool_cards, related_cards)
+    pack = build_prompt_pack(
+        goal,
+        archetype,
+        pool_cards,
+        related_cards,
+        current_deck_summary=current_deck_summary,
+    )
     if provider == "prompt":
         return {
             "mode": "prompt",

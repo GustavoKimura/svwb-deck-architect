@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { refreshAiBlueprintSaveButton, syncArchitectActiveDeckBanner } from "./architect.js";
 import { syncOtkDeckDropdown } from "./otk.js";
 import {
     adjustActiveDeckCard,
@@ -66,6 +67,7 @@ export async function refreshValidation() {
     const val = await api.validateDeck(cleanCards);
     state.activeValidation = val;
     syncOtkDeckDropdown();
+    syncArchitectActiveDeckBanner();
 
     renderCurve(document.getElementById("builder-curve"), val.curve);
 
@@ -93,6 +95,29 @@ export async function refreshValidation() {
         ([t, n]) => `<span class="badge">${esc(t)}: ${n}</span>`
     );
     statsEl.innerHTML = [...classBadges, ...typeBadges].join("");
+
+    const analyticsEl = document.getElementById("builder-analytics");
+    if (val.total_cards === 0) {
+        analyticsEl.innerHTML = "";
+    } else {
+        const r = val.roles || {};
+        const metrics = [
+            `Avg PP: ${val.avg_cost.toFixed(2)}`,
+            `<=2 PP: ${val.early_curve_count}`,
+            `Draw: ${r.draw || 0}`,
+            `Removal: ${r.removal || 0}`,
+            `Heal: ${r.healing || 0}`,
+            `Ward: ${r.ward || 0}`,
+            `SB Triggers: ${r.spellboost_sources || 0}`,
+            `SB Payoffs: ${r.spellboost_payoffs || 0}`,
+        ];
+        if ((r.earth_sigil || 0) > 0 || (r.earth_rite || 0) > 0) {
+            metrics.push(`Sigil: ${r.earth_sigil || 0}`, `Earth Rite: ${r.earth_rite || 0}`);
+        }
+        analyticsEl.innerHTML = metrics
+            .map((m) => `<span class="metric-pill">${esc(m)}</span>`)
+            .join("");
+    }
 
     const table = document.getElementById("builder-cards-table");
     if (!val.entries.length) {
@@ -177,7 +202,8 @@ export function syncPickerControlsUI() {
 export function renderPickerCards() {
     const grid = document.getElementById("picker-grid");
     const maxPage = Math.max(1, Math.ceil(state.pickerTotal / state.pickerLimit));
-    document.getElementById("picker-count").textContent = `${state.pickerTotal} cards`;
+    document.getElementById("picker-count").textContent =
+        state.pickerTotal === 1 ? "1 card" : `${state.pickerTotal} cards`;
     document.getElementById("picker-page-indicator").textContent = `${state.pickerPage} / ${maxPage}`;
     document.getElementById("btn-picker-prev").disabled = state.pickerPage <= 1;
     document.getElementById("btn-picker-next").disabled = state.pickerPage >= maxPage;
@@ -270,6 +296,7 @@ export function bindStudioEvents({ onDecksChanged }) {
             state.activeDeck[key] = e.target.value;
             state.isDirty = true;
             syncDeckHeaderControls();
+            syncArchitectActiveDeckBanner();
         });
     }
 
@@ -333,6 +360,7 @@ export function bindStudioEvents({ onDecksChanged }) {
             await api.deleteDeck(deletedId);
             if (state.lastAiProposal?.savedDeckId === deletedId) {
                 state.lastAiProposal.savedDeckId = null;
+                refreshAiBlueprintSaveButton();
             }
             resetActiveDeck();
             document.getElementById("deck-import-text").value = "";

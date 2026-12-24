@@ -31,6 +31,7 @@ class OtkGroup(BaseModel):
     label: str
     copies: int = Field(ge=0, le=40)
     min_needed: int = Field(default=1, ge=1, le=10)
+    keep_in_mulligan: bool = True
 
 
 class OtkRequest(BaseModel):
@@ -47,6 +48,8 @@ class AiRequest(BaseModel):
     archetype: str = "Spellboost OTK"
     provider: str | None = None
     model: str | None = None
+    current_deck: list[DeckCardItem] | None = None
+    current_deck_name: str = ""
 
 
 class SettingsUpdate(BaseModel):

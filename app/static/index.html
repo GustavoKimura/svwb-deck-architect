@@ -88,11 +88,18 @@
                         <div class="section-head">
                             <div>
                                 <h2>AI Deck Composer</h2>
-                                <p class="section-sub">Build deterministic 40-card Runecraft Rotation decks grounded in
-                                    official game rules.</p>
+                                <p class="section-sub">Build or optimize deterministic 40-card Runecraft Rotation decks
+                                    grounded in official rules.</p>
                             </div>
                             <span class="badge ok">Rotation</span>
                         </div>
+
+                        <div class="ai-mode-tabs" id="ai-mode-tabs" role="tablist">
+                            <button class="utility-tab active" data-ai-mode="new" role="tab">Build New Deck</button>
+                            <button class="utility-tab" data-ai-mode="optimize" role="tab">Optimize Active Deck</button>
+                        </div>
+
+                        <div id="ai-active-deck-banner" class="ai-deck-banner" hidden></div>
 
                         <div class="form-grid">
                             <label class="field">
@@ -179,9 +186,9 @@
                                 <div class="empty-step">
                                     <span class="step-num">1</span>
                                     <div>
-                                        <strong>Define Your Runecraft Strategy</strong>
-                                        <p class="muted">Select an archetype preset or write custom combo goals and win
-                                            conditions.</p>
+                                        <strong>Build or Audit a Runecraft Deck</strong>
+                                        <p class="muted">Create a deck from scratch or switch to Optimize Active Deck to
+                                            refine an existing 40-card build with full curve &amp; role telemetry.</p>
                                     </div>
                                 </div>
                                 <div class="empty-step">
@@ -195,9 +202,9 @@
                                 <div class="empty-step">
                                     <span class="step-num">3</span>
                                     <div>
-                                        <strong>Validate, Save &amp; Optimize Odds</strong>
-                                        <p class="muted">Verify 40/40 Runecraft Rotation legality, inspect linked
-                                            Tokens/Crests, and fine-tune ratios in Deck Studio.</p>
+                                        <strong>Validate, Quantify &amp; Iterate</strong>
+                                        <p class="muted">Verify 40/40 Runecraft Rotation legality, inspect role balance
+                                            and linked Tokens/Crests, and test exact combo draw odds in Deck Studio.</p>
                                     </div>
                                 </div>
                             </div>
@@ -264,6 +271,7 @@
                         <div id="validation-banner" class="validation-box"></div>
                         <div class="curve-large" id="builder-curve"></div>
                         <div class="stats-strip" id="builder-stats"></div>
+                        <div class="analytics-strip" id="builder-analytics"></div>
                         <div id="builder-cards-table" class="builder-table"></div>
                     </div>
 
@@ -326,7 +334,7 @@
 
                             <div class="otk-explainer">
                                 Calculates your <strong>% chance to draw all required combo pieces</strong> by each turn
-                                (4-card opening hand + 1 draw/turn + optional mulligan + extra spell draw).
+                                (4-card opening hand + 1 draw/turn + per-piece mulligan keep + extra card draw).
                             </div>
 
                             <div class="form-grid">
@@ -354,7 +362,7 @@
 
                             <label class="toggle-inline">
                                 <input type="checkbox" id="otk-mulligan" checked />
-                                <span>Mulligan for these combo pieces (SV:WB 4-card redraw)</span>
+                                <span>Simulate SV:WB 4-card single redraw mulligan (25,000 trials)</span>
                             </label>
 
                             <div class="section-head compact-head">
@@ -372,6 +380,7 @@
                                 <span>Piece / Group</span>
                                 <span>Copies</span>
                                 <span>Need</span>
+                                <span title="Keep in opening mulligan">Keep</span>
                                 <span></span>
                             </div>
                             <div id="otk-groups-container" class="otk-groups"></div>

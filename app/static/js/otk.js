@@ -34,6 +34,9 @@ export function renderOtkGroups() {
           <input id="otk-label-${i}" name="otk_label_${i}" class="input" data-otk-label="${i}" value="${esc(g.label)}" placeholder="Piece or group name" />
           <input id="otk-copies-${i}" name="otk_copies_${i}" class="input mono" type="number" min="1" max="40" data-otk-copies="${i}" value="${g.copies}" />
           <input id="otk-need-${i}" name="otk_need_${i}" class="input mono" type="number" min="1" max="10" data-otk-need="${i}" value="${g.min_needed}" />
+          <div class="otk-keep-cell">
+            <input type="checkbox" data-otk-keep="${i}" ${g.keep_in_mulligan !== false ? "checked" : ""} title="Keep this piece in opening mulligan" />
+          </div>
           <button class="btn btn-xs btn-danger" data-otk-rm="${i}" aria-label="Remove">&times;</button>
         </div>
       `
@@ -51,6 +54,12 @@ export function bindOtkEvents() {
         }
         if (e.target.dataset.otkNeed !== undefined) {
             state.otkGroups[Number(e.target.dataset.otkNeed)].min_needed = Number(e.target.value || 1);
+        }
+    });
+
+    document.getElementById("otk-groups-container").addEventListener("change", (e) => {
+        if (e.target.dataset.otkKeep !== undefined) {
+            state.otkGroups[Number(e.target.dataset.otkKeep)].keep_in_mulligan = e.target.checked;
         }
     });
 
@@ -80,7 +89,12 @@ export function bindOtkEvents() {
                 sel.value = "";
                 return;
             }
-            state.otkGroups.push({ label: name, copies: count, min_needed: 1 });
+            state.otkGroups.push({
+                label: name,
+                copies: count,
+                min_needed: 1,
+                keep_in_mulligan: true,
+            });
         }
         sel.value = "";
         renderOtkGroups();
@@ -95,6 +109,7 @@ export function bindOtkEvents() {
             label: `Combo Role ${state.otkGroups.length + 1}`,
             copies: 3,
             min_needed: 1,
+            keep_in_mulligan: false,
         });
         renderOtkGroups();
     });

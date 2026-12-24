@@ -1,6 +1,7 @@
 from typing import Any
 
 from app.domain.constants import ALLOWED_CLASSES, LEADER_CLASS, SVWB_RULES_PROMPT
+from app.domain.validator import validate_deck
 
 
 def get_runecraft_ai_pool(
@@ -36,6 +37,33 @@ def get_runecraft_ai_pool(
     return pool, list(related_map.values())
 
 
+def format_active_deck_for_prompt(
+    entries: list[dict[str, Any]],
+    cards_map: dict[str, dict[str, Any]],
+    deck_name: str = "",
+) -> str:
+    if not entries:
+        return ""
+    val = validate_deck(entries, cards_map)
+    if not val["entries"]:
+        return ""
+    r = val["roles"]
+    header = deck_name.strip() or "Active Runecraft Deck"
+    lines = [
+        f"CURRENT DECK TO AUDIT & OPTIMIZE ({header} | {val['total_cards']}/40 | Avg PP: {val['avg_cost']} | Early <=2 PP: {val['early_curve_count']}):",
+        f"METRICS: Runecraft={val['class_counts']['Runecraft']}, Neutral={val['class_counts']['Neutral']}, Draw={r['draw']}, Removal={r['removal']}, Healing={r['healing']}, Ward={r['ward']}, SpellboostSources={r['spellboost_sources']}, SpellboostPayoffs={r['spellboost_payoffs']}, EarthSigil={r['earth_sigil']}, EarthRite={r['earth_rite']}",
+    ]
+    if val["errors"]:
+        lines.append(f"CURRENT VALIDATION ISSUES: {'; '.join(val['errors'])}")
+    for e in val["entries"]:
+        c = e["card"]
+        lines.append(f"  {e['count']}x [{e['card_id']}] {c['name']} (PP:{c['cost']})")
+    lines.append(
+        "OPTIMIZATION DIRECTIVE: Critically audit this list for mulligan bricks, draw velocity, curve balance, anti-Ward reach, and exact 20+ damage math. Keep what works, replace weak slots with superior legal cards from ROTATION CARD POOL, and return the complete upgraded 40-card JSON."
+    )
+    return "\n".join(lines)
+
+
 def _format_card_line(c: dict[str, Any], is_playable: bool) -> str:
     stats = (
         f"{c['atk']}/{c['life']}" if c["card_type"] == "Follower" else c["card_type"]
@@ -64,6 +92,7 @@ def build_prompt_pack(
     archetype: str,
     cards: list[dict[str, Any]],
     related_cards: list[dict[str, Any]] | None = None,
+    current_deck_summary: str = "",
 ) -> dict[str, str]:
     system_prompt = "\n".join(
         [
@@ -73,7 +102,7 @@ def build_prompt_pack(
             "1. Return ONLY a single valid JSON object matching the schema below. No markdown fences.",
             "2. Use ONLY card_id values from ROTATION CARD POOL (Runecraft + Neutral). NEVER put tokens, Crests, or Faiths from REFERENCED TOKENS, CRESTS & FAITHS into the decklist.",
             "3. Total count MUST equal EXACTLY 40 Rotation-legal cards. Max 3 copies per card name (reprints share the limit).",
-            "4. Verify win condition, Spellboost/Earth Rite counts, OTK lethal math, and key turn sequences step by step with exact PP, EP/SEP turns, Bonus PP distinction (never grants max PP), follower board space (max 5), and exact token/Crest/Faith effects.",
+            "4. Verify win condition, Spellboost/Earth Rite counts, OTK lethal math, and key turn sequences step by step with exact PP, EP/SEP turns, Bonus PP distinction (never grants max PP), follower board space (max 5), hand size limit (max 9), and exact token/Crest/Faith effects.",
             "5. Output all text in English.",
             'SCHEMA: {"deck_name":"string","archetype":"string","summary":"string","gameplan":["step 1","step 2"],"mulligan_guide":"string","cards":[{"card_id":"string","count":3}]}',
         ]
@@ -95,10 +124,18 @@ def build_prompt_pack(
         "FORMAT: Rotation",
         f"ARCHETYPE: {archetype}",
         f"USER GOAL: {goal}",
-        "",
-        f"ROTATION CARD POOL ({len(cards)} legal non-token Runecraft & Neutral cards):",
-        pool_text,
     ]
+
+    if current_deck_summary:
+        sections.extend(["", current_deck_summary])
+
+    sections.extend(
+        [
+            "",
+            f"ROTATION CARD POOL ({len(cards)} legal non-token Runecraft & Neutral cards):",
+            pool_text,
+        ]
+    )
 
     if related_cards:
         sorted_rel = sorted(

@@ -41,7 +41,8 @@ export function renderCurve(el, curveObj) {
         .map((k) => {
             const v = curveObj?.[k] || 0;
             const h = Math.round((v / maxVal) * 100);
-            return `<div class="curve-bar-wrap" title="${k} PP: ${v}"><div class="curve-bar" style="height:${v > 0 ? Math.max(12, h) : 2}%"></div><div class="curve-lbl">${k === "10+" ? "10" : k}</div></div>`;
+            const valEl = v > 0 ? `<div class="curve-val">${v}</div>` : `<div class="curve-val">&nbsp;</div>`;
+            return `<div class="curve-bar-wrap" title="${k} PP: ${v}">${valEl}<div class="curve-bar-track"><div class="curve-bar" style="height:${v > 0 ? Math.max(12, h) : 2}%"></div></div><div class="curve-lbl">${k === "10+" ? "10" : k}</div></div>`;
         })
         .join("");
 }

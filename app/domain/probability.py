@@ -59,10 +59,13 @@ def _simulate_svwb_mulligan(
     rng = random.Random(42)
     deck: list[int] = []
     requirements: list[int] = []
+    keep_flags: list[bool] = []
     for idx, grp in enumerate(groups):
         copies = int(grp["copies"])
         need = int(grp.get("min_needed", 1))
+        keep = bool(grp.get("keep_in_mulligan", True))
         requirements.append(need)
+        keep_flags.append(keep)
         deck.extend([idx] * copies)
     if len(deck) < deck_size:
         deck.extend([-1] * (deck_size - len(deck)))
@@ -81,7 +84,11 @@ def _simulate_svwb_mulligan(
             returned: list[int] = []
             seen_counts = [0] * k
             for card in hand:
-                if card >= 0 and seen_counts[card] < requirements[card]:
+                if (
+                    card >= 0
+                    and keep_flags[card]
+                    and seen_counts[card] < requirements[card]
+                ):
                     kept.append(card)
                     seen_counts[card] += 1
                 else:
@@ -120,6 +127,7 @@ def compute_otk_probabilities(
             "label": str(g.get("label", f"Piece {i + 1}")).strip() or f"Piece {i + 1}",
             "copies": max(0, int(g.get("copies", 0))),
             "min_needed": max(1, int(g.get("min_needed", 1))),
+            "keep_in_mulligan": bool(g.get("keep_in_mulligan", True)),
         }
         for i, g in enumerate(groups)
         if int(g.get("copies", 0)) > 0
@@ -137,7 +145,11 @@ def compute_otk_probabilities(
 
     curve: list[dict[str, Any]] = []
     for turn in range(1, max_turn + 1):
-        extra = int(round(flat_extra_draws + max(0, turn - 1) * extra_draws_per_turn))
+        extra = int(
+            math.floor(
+                flat_extra_draws + max(0, turn - 1) * extra_draws_per_turn + 1e-9
+            )
+        )
         draws_after_opening = min(max(0, deck_size - 4), turn + extra)
         cards_seen = min(deck_size, 4 + draws_after_opening)
         if not clean_groups:

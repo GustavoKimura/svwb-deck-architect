@@ -1,5 +1,9 @@
 import { api } from "./api.js";
-import { bindArchitectEvents, syncProviderControls } from "./architect.js";
+import {
+    bindArchitectEvents,
+    syncArchitectActiveDeckBanner,
+    syncProviderControls,
+} from "./architect.js";
 import { bindOtkEvents, renderOtkGroups } from "./otk.js";
 import { bindSettingsEvents, loadHealth, loadSettings } from "./settings.js";
 import { state } from "./state.js";
@@ -24,7 +28,10 @@ function switchTab(tab) {
     });
     window.scrollTo({ top: 0, behavior: "instant" });
 
-    if (tab === "studio") {
+    if (tab === "ai") {
+        syncArchitectActiveDeckBanner();
+        syncProviderControls();
+    } else if (tab === "studio") {
         refreshValidation();
         loadDecks();
         loadPickerCards(state.pickerPage);
