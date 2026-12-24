@@ -9,7 +9,42 @@ const PROVIDER_PLACEHOLDERS = {
     ollama: "Default: qwen2.5:14b",
 };
 
+const EMPTY_BLUEPRINT_HTML = `
+  <div class="empty-steps">
+    <div class="empty-step">
+      <span class="step-num">1</span>
+      <div>
+        <strong>Build or Audit a Runecraft Deck</strong>
+        <p class="muted">Create a deck from scratch or switch to Optimize Active Deck to refine an existing 40-card build with full curve &amp; role telemetry.</p>
+      </div>
+    </div>
+    <div class="empty-step">
+      <span class="step-num">2</span>
+      <div>
+        <strong>Generate via API or Copy Prompt Pack</strong>
+        <p class="muted">Use Gemini, OpenAI, Claude, or Ollama directly, or copy a rules-grounded Rotation Prompt Pack for any external AI chat.</p>
+      </div>
+    </div>
+    <div class="empty-step">
+      <span class="step-num">3</span>
+      <div>
+        <strong>Validate, Quantify &amp; Iterate</strong>
+        <p class="muted">Verify 40/40 Runecraft Rotation legality, inspect role balance and linked Tokens/Crests, and test exact combo draw odds in Deck Studio.</p>
+      </div>
+    </div>
+  </div>
+`;
+
 let activeGenTimer = null;
+let lastOutputWasDeckAudit = false;
+
+function resetAiOutput() {
+    const out = document.getElementById("ai-output");
+    out.classList.add("empty-state");
+    out.innerHTML = EMPTY_BLUEPRINT_HTML;
+    state.lastPromptText = "";
+    lastOutputWasDeckAudit = false;
+}
 
 export function refreshAiBlueprintSaveButton() {
     const saveBtn = document.getElementById("btn-ai-save-deck");
@@ -18,6 +53,21 @@ export function refreshAiBlueprintSaveButton() {
     saveBtn.disabled = !enabled;
     loadBtn.disabled = !enabled;
     saveBtn.textContent = enabled && state.lastAiProposal?.savedDeckId ? "Update Saved Deck" : "Save Deck";
+}
+
+export function clearStaleAiAuditOnDeckDelete(deletedId) {
+    let shouldReset = false;
+    if (state.lastAiProposal?.savedDeckId === deletedId) {
+        state.lastAiProposal = null;
+        shouldReset = true;
+    }
+    if (lastOutputWasDeckAudit) {
+        shouldReset = true;
+    }
+    if (shouldReset) {
+        resetAiOutput();
+        refreshAiBlueprintSaveButton();
+    }
 }
 
 export function syncArchitectActiveDeckBanner() {
@@ -67,6 +117,7 @@ export function syncProviderControls() {
 
 function renderPromptPackPreview(poolSize, relatedSize, includedDeck, combinedText) {
     state.lastPromptText = combinedText;
+    lastOutputWasDeckAudit = Boolean(includedDeck);
     const out = document.getElementById("ai-output");
     out.classList.remove("empty-state");
     const deckTag = includedDeck ? " + Active Deck Audit" : "";
@@ -80,6 +131,7 @@ function renderPromptPackPreview(poolSize, relatedSize, includedDeck, combinedTe
 }
 
 function renderBlueprintPreview(sourceLabel, proposal, validation) {
+    lastOutputWasDeckAudit = false;
     const out = document.getElementById("ai-output");
     out.classList.remove("empty-state");
     const gameplan = proposal.gameplan || [];

@@ -1,6 +1,9 @@
 import { api } from "./api.js";
-import { refreshAiBlueprintSaveButton, syncArchitectActiveDeckBanner } from "./architect.js";
-import { syncOtkDeckDropdown } from "./otk.js";
+import {
+    clearStaleAiAuditOnDeckDelete,
+    syncArchitectActiveDeckBanner,
+} from "./architect.js";
+import { clearOtkResults, syncOtkDeckDropdown } from "./otk.js";
 import {
     adjustActiveDeckCard,
     countActivePickerFilters,
@@ -302,6 +305,7 @@ export function bindStudioEvents({ onDecksChanged }) {
 
     document.getElementById("btn-new-deck").addEventListener("click", async () => {
         resetActiveDeck();
+        clearOtkResults();
         document.getElementById("deck-import-text").value = "";
         await refreshValidation();
         await loadDecks();
@@ -311,6 +315,7 @@ export function bindStudioEvents({ onDecksChanged }) {
 
     document.getElementById("btn-builder-clear").addEventListener("click", async () => {
         resetActiveDeck();
+        clearOtkResults();
         document.getElementById("deck-import-text").value = "";
         await refreshValidation();
         await loadDecks();
@@ -358,10 +363,8 @@ export function bindStudioEvents({ onDecksChanged }) {
         disarmDeleteConfirm();
         await withButtonLoading(btn, "Deleting...", async () => {
             await api.deleteDeck(deletedId);
-            if (state.lastAiProposal?.savedDeckId === deletedId) {
-                state.lastAiProposal.savedDeckId = null;
-                refreshAiBlueprintSaveButton();
-            }
+            clearStaleAiAuditOnDeckDelete(deletedId);
+            clearOtkResults();
             resetActiveDeck();
             document.getElementById("deck-import-text").value = "";
             await onDecksChanged();
@@ -377,6 +380,7 @@ export function bindStudioEvents({ onDecksChanged }) {
         try {
             const d = await api.getDeck(item.dataset.loadDeck);
             setActiveDeck(d, false);
+            clearOtkResults();
             await refreshValidation();
             await loadDecks();
             renderPickerCards();
@@ -416,6 +420,7 @@ export function bindStudioEvents({ onDecksChanged }) {
                     state.activeDeck.cards = res.cards || [];
                     state.isDirty = true;
                 }
+                clearOtkResults();
                 await refreshValidation();
                 await loadDecks();
                 renderPickerCards();

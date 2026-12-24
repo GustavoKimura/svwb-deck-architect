@@ -6,14 +6,14 @@ from app.domain.constants import ALLOWED_CLASSES, LEADER_CLASS
 
 def _classify_roles(card: dict[str, Any]) -> list[str]:
     text = f"{card.get('skill_text', '')}\n{card.get('evo_skill_text', '')}".lower()
-    keywords = {k.lower() for k in card.get("keywords", [])}
+    ward_text = re.sub(r"\b(?:ignores|remove)\s+ward\b", "", text)
     roles: list[str] = []
 
     if "draw " in text or "draw a card" in text:
         roles.append("draw")
     if (
-        "deal " in text
-        and "enemy follower" in text
+        ("deal " in text and "enemy follower" in text)
+        or "mysterian missile" in text
         or "destroy it" in text
         or "destroy a random enemy follower" in text
         or "banish" in text
@@ -22,7 +22,7 @@ def _classify_roles(card: dict[str, Any]) -> list[str]:
         roles.append("removal")
     if re.search(r"restore \d+ defense to your leader", text):
         roles.append("healing")
-    if "ward" in keywords or "ward" in text:
+    if re.search(r"\bward\b", ward_text):
         roles.append("ward")
     if (
         card.get("card_type") == "Spell"
@@ -33,9 +33,9 @@ def _classify_roles(card: dict[str, Any]) -> list[str]:
         roles.append("spellboost_sources")
     if "on spellboost" in text:
         roles.append("spellboost_payoffs")
-    if "earth sigil" in keywords or "earth sigil" in text:
+    if "earth sigil" in text:
         roles.append("earth_sigil")
-    if "earth rite" in keywords or "earth rite" in text:
+    if "earth rite" in text:
         roles.append("earth_rite")
 
     return roles

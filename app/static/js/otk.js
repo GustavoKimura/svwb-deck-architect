@@ -2,6 +2,13 @@ import { api } from "./api.js";
 import { state } from "./state.js";
 import { esc, toast, withButtonLoading } from "./ui.js";
 
+export function clearOtkResults() {
+    const resEl = document.getElementById("otk-results");
+    const badge = document.getElementById("otk-method-badge");
+    if (resEl) resEl.innerHTML = "";
+    if (badge) badge.textContent = "Ready";
+}
+
 export function syncOtkDeckDropdown() {
     const sel = document.getElementById("otk-deck-card-select");
     if (!sel) return;
